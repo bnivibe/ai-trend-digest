@@ -66,6 +66,20 @@ class Validate(unittest.TestCase):
         self.assertIn("every row needs a positive number in pct", text)
         self.assertIn("card 3: must be an object", text)
 
+    def test_hashtags_fill_up_to_thirty_counting_those_in_the_captions(self):
+        d = deck()
+        d["hashtags"] = ["#tag%d" % i for i in range(27)] + ["#\uac1c\ubc1c\uc790", "#\uc778\uacf5\uc9c0\ub2a5", "#AI"]
+        self.assertFalse(any("hashtags" in p for p in cards.validate(d)))
+        d["caption_en"] += " Episode #507."
+        self.assertTrue(any("Instagram allows 30" in p for p in cards.validate(d)))
+        d = deck()
+        d["hashtags"] = ["#tag%d" % i for i in range(30)]
+        d["caption_en"] += " Written in C# (see page#top and https://example.org/a/#top)."
+        self.assertFalse(any("hashtags" in p for p in cards.validate(d)))
+        d = deck()
+        d["hashtags"] = ["#AI", "#developers", "#ai"]
+        self.assertTrue(any("listed twice" in p for p in cards.validate(d)))
+
     def test_each_caption_must_fit_one_message(self):
         d = deck()
         d["caption_ko"] = "가" * 1990   # fits alone, not with its hashtags

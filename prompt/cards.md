@@ -45,8 +45,9 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 - Do not `@`-mention anyone in a caption. Name a channel or a person in plain text: an `@` becomes a link to whichever Instagram account has that name. `--check` rejects one. If the story is about something written with an `@` (a package scope, a code annotation), describe it in words instead.
 - No em dashes. Give dates, never "yesterday", "today", "this week", 어제 or 오늘: the post is read for weeks. `--check` rejects those words in a caption.
 - Do not end on a question that only fishes for comments ("What do you think?"). The rules on plain, unadvertised wording in section 2 apply to the captions too.
-- `hashtags`: 3 to 6, each one word starting with `#`.
-- The two captions and the hashtags together stay under 2,200 characters, and each caption under 2,000.
+- `hashtags`: as many as fit, up to 30, each one word starting with `#`, none repeated. Every tag must be one a reader of this story would search: the product, company and people named, the field, the reader (developers, investors), and the Korean words for the same things (`#개발자`, `#인공지능`). English tags first, Korean after. No tags that fit any post (`#instagood`, `#follow`, `#viral`).
+- Instagram allows 30 hashtags in a post and counts every `#` written in the captions ("Podcast #507" is one each time it appears), so the list plus those stays at 30 or under. `--check` rejects more.
+- The two captions and the hashtags together stay under 2,200 characters, `caption_en` under 2,000, and `caption_ko` plus the hashtags under 2,000 (they travel in one Discord message). When either limit runs out, drop tags from the end of the list, never caption text.
 
 ## 4. Schema of out/cards.json
 

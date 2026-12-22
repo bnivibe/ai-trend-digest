@@ -41,6 +41,7 @@ HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 EM_DASH = "\u2014"
 MESSAGE_LIMIT = 2000   # one Discord message
+HASHTAG_LIMIT = 30     # per Instagram post, counting every #word in the captions
 CAPTION_LIMIT = 2200   # Instagram's caption limit; the two languages and the tags share it
 MIN_SOURCE_CHARS = 500
 # Words that are wrong the day after the post goes up. Captions only: a card may say "Try today".
@@ -227,8 +228,13 @@ def validate(data):
         m = STALE.search(text)
         if m:
             problems.append("%s: %r goes stale after a day, give the date instead" % (name, m.group(0)))
-    if not (isinstance(tags, list) and 3 <= len(tags) <= 6 and all(re.fullmatch(r"#\w+", str(t)) for t in tags)):
-        problems.append("hashtags must be 3 to 6 words that each start with #")
+    in_text = len(re.findall(r"(?<![\w/])#\w", ko + "\n" + en))   # Instagram counts a "#507" in the body as a hashtag too
+    if not (isinstance(tags, list) and 3 <= len(tags) <= HASHTAG_LIMIT and all(re.fullmatch(r"#\w+", str(t)) for t in tags)):
+        problems.append("hashtags must be 3 to %d words that each start with #" % HASHTAG_LIMIT)
+    elif len({str(t).lower() for t in tags}) != len(tags):
+        problems.append("hashtags: the same tag is listed twice")
+    elif len(tags) + in_text > HASHTAG_LIMIT:
+        problems.append("hashtags: %d listed plus %d written with # in the captions, Instagram allows %d in all" % (len(tags), in_text, HASHTAG_LIMIT))
     elif len(caption(data)) > CAPTION_LIMIT:
         problems.append("captions and hashtags together are %d characters, the limit is %d" % (len(caption(data)), CAPTION_LIMIT))
     elif max(len(en.strip()), len(ko.strip()) + 2 + len(" ".join(tags))) > MESSAGE_LIMIT:
