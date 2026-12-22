@@ -83,6 +83,28 @@ The owner's rule: a post must not read as machine-written, and must have nothing
 3. Judge each finding against the saved source, then apply the ones that are right. Reject a suggested wording that adds a fact, a number or a claim the source does not state, or that drops the maker's own wording where the wording is the fact. Do not ask the second reader again.
 4. Run `python3 cards.py out/cards.json --check` again until it prints `cards ok`.
 
+## 7. Cold read
+
+The copy review reads the text knowing the story. This step asks someone who knows nothing. Do it once per run, after section 6.
+
+1. Run `python3 cards.py out/cards.json --coldread`. It sends only the text printed on the cards (no caption, no source, no facts) to a reader who has seen nothing else, and prints what that reader expected from the cover, what they learned from each card, where they got stuck, the story in two sentences and the questions left open. It prints `cold read skipped: ...` when that reader is not available.
+2. When it is skipped and you can start a subagent, give a fresh one exactly the output of `python3 cards.py out/cards.json --coldread --dry-run` and nothing else from this run, and use its answer. When neither reader is available, the step is skipped: that is not a failed step.
+3. Compare the reader's two-sentence story with the story the source tells. If they differ, the cards are unclear, not the reader: fix the card where the reading went wrong.
+4. For each point where the reader got stuck, fix the card from the saved source: explain the term in a few words, name who did it, give the number its unit. Answer an open question on a card only when the source answers it in a few words. Never add a fact, a number or a guess to satisfy the reader.
+5. If the reader would not swipe past the cover, write two other cover titles that state the finding, and keep the one that says most plainly what the reader will learn.
+6. Run `python3 cards.py out/cards.json --check` again until it prints `cards ok`.
+
+## 8. A story from a link the owner gives
+
+The owner may hand you a link instead of the collector's shortlist: a video, a news article, a post about someone else's work. That link is a lead. It tells you what the story is; it is not where the facts come from.
+
+1. Save the lead: `python3 cards.py --fetch <url> --lead` (it becomes `out/card-src/lead-N.txt`). A video page has no readable text, so write that file yourself: the address on the first line, then the title, the channel, the date, the description and the captions. Auto captions misspell names and numbers, so read sampled frames for on-screen text when you can, and add what you read to the same file.
+2. List every number you want to use and every claim about what a maker announced, measured or charges. For each, find the primary source (the maker's announcement, the report, the statistics page, the repository) and save it with `python3 cards.py --fetch <url>`, without `--lead`. One WebSearch per source, at most six fetch attempts in total.
+3. Quote each fact from the primary source. When the lead and the primary source disagree, the primary source is right and the lead's figure is not used. Mark a fact `"first_hand": true` only when the lead itself is the first-hand source of it: its own date, its author's own test, its author's opinion.
+4. A number you could not find in any primary source may stay only when the card's `src` says whose figure it is ("as quoted in the video") and the caption's source line says the same. `--check` prints these as `not checked against a primary source: ...`, and the Discord message shows them to the owner. Fewer is better: drop a number the story does not need.
+5. Write in your own words, much shorter than the lead. Use none of its images, its thumbnail, its sentences or its order of telling. Credit the channel or the outlet on a card and in both captions. When the lead's page forbids reuse, build the cards from primary sources alone and name the lead only as where you saw the story.
+6. `source_url` is the address a reader should open: the primary source when the cards rest on it, the lead when the cards are about the lead itself.
+
 ## Quality bar
 
 - A reader must be able to trace every claim to the source page.
