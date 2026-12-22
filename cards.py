@@ -100,7 +100,8 @@ def save_source(url, fetcher=fetch, lead=False):
     text = page_text(fetcher(url, retries=1))
     if len(text) < MIN_SOURCE_CHARS:
         raise FetchError("only %d characters of text: a blocked, empty or script-only page" % len(text))
-    n = len(glob.glob(os.path.join(SRC_DIR, "*.txt"))) + 1
+    # one past the highest number in use, so removing a file can never make a later save overwrite another
+    n = max([int(m.group(1)) for m in (re.search(r"(\d+)\.txt$", f) for f in glob.glob(os.path.join(SRC_DIR, "*.txt"))) if m] or [0]) + 1
     path = os.path.join(SRC_DIR, "%s%d.txt" % (LEAD if lead else "", n))
     with open(path, "w", encoding="utf-8") as f:
         f.write(url + "\n" + text)
@@ -114,14 +115,15 @@ def lead_files():
 def corpus(candidates="out/candidates.json", leads=True):
     """Everything this run really read: saved source pages plus the collector's titles and snippets.
 
-    leads=False leaves out the saved leads, which gives the text of the primary sources alone."""
+    leads=False gives the text of the primary sources alone: no saved lead, and no collector titles
+    or snippets, which are other people's words about the story."""
     parts = []
     for path in sorted(glob.glob(os.path.join(SRC_DIR, "*.txt"))):
         if not leads and os.path.basename(path).startswith(LEAD):
             continue
         with open(path, encoding="utf-8") as f:
             parts.append(f.read())
-    if os.path.exists(candidates):
+    if leads and os.path.exists(candidates):
         with open(candidates, encoding="utf-8") as f:
             for c in json.load(f).get("candidates", []):
                 parts.append("%s %s" % (c.get("title") or "", c.get("snippet") or ""))
@@ -262,13 +264,26 @@ def verify(data, text):
     return problems
 
 
-def unchecked(data, primary):
+def lead_addresses():
+    """The address each saved lead came from: the first line of its file."""
+    out = set()
+    for path in lead_files():
+        with open(path, encoding="utf-8") as f:
+            out.add(f.readline().strip())
+    return out
+
+
+def unchecked(data, primary, leads=()):
     """Numbers shown to readers that rest on a lead alone, sorted.
+
+    leads: the addresses of the saved leads. Digits in source_url count as known only when that
+    address is not one of them.
 
     A number is checked when a fact quote that states it is found in a primary source, or when the
     fact is marked first_hand: the lead is itself the first-hand source of it (its own date, its
     author's own test or opinion)."""
-    known = numbers(norm(str(data.get("source_url") or "")))
+    address = str(data.get("source_url") or "").strip()
+    known = set() if address in leads else numbers(norm(address))
     for f in data.get("facts") or []:
         quote = norm(str(f.get("quote") or ""))
         if len(quote) >= 20 and (f.get("first_hand") is True or quote in primary):
@@ -292,10 +307,29 @@ def review_prompt(data):
 
 
 def reader_text(data):
-    """Only what a reader of the images sees: the text printed on each card, without field names or bold marks."""
+    """Only what a reader of the images sees: the text each card type draws, top to bottom, without field names or bold marks."""
+    def box(b):
+        return [b.get("head"), b.get("text")] if isinstance(b, dict) else []
     out = []
     for i, c in enumerate(data.get("cards") or [], start=1):
-        out += ["--- card %d ---" % i] + [t.replace("**", "") for t in card_texts(c)]
+        kind = c.get("type")
+        if kind == "cover":
+            shown = [c.get("title"), c.get("sub"), c.get("big")]
+        else:
+            shown = [c.get("kicker"), c.get("title")]
+            if kind in ("bars", "number"):
+                for row in c.get("rows" if kind == "bars" else "items") or []:
+                    shown += [row.get("label"), row.get("value")] if isinstance(row, dict) else []
+                shown.append(c.get("body"))
+            elif kind == "compare":
+                shown += box(c.get("left")) + box(c.get("right")) + [c.get("body")]
+            elif kind == "notes":
+                for n in c.get("notes") or []:
+                    shown += box(n)
+            elif kind == "action":
+                shown += [c.get("lead")] + box(c.get("note"))
+            shown.append(c.get("src"))
+        out += ["--- card %d ---" % i] + [str(t).replace("**", "") for t in shown if t]
     return "\n".join(out)
 
 
@@ -448,6 +482,10 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
     webhook = os.environ.get(post_discord.ENV, "").strip()
+    if a.lead and not a.fetch:
+        p.error("--lead goes with --fetch")
+    if a.review and a.coldread:
+        p.error("--review and --coldread are two steps: run one at a time")
     if a.fetch:
         try:
             path, n = save_source(a.fetch, lead=a.lead)
@@ -493,7 +531,7 @@ def main(argv=None):
         print("cards do not fit:\n  " + "\n  ".join(layout))
         return 1
     print("cards ok: %d images in %s" % (len(paths), IMG_DIR))
-    loose = unchecked(data, corpus(leads=False)) if lead_files() else []
+    loose = unchecked(data, corpus(leads=False), lead_addresses()) if lead_files() else []
     if loose:
         print("not checked against a primary source: %s" % ", ".join(loose))
     if not a.post:
