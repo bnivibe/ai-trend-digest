@@ -39,7 +39,7 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 
 ## 3. Write the caption
 
-- `caption_en`: English, 4 to 6 short paragraphs: what happened and on which date, the most striking finding with its numbers, one caveat, one concrete thing the reader can try, then a source line. It is posted first, above the Korean.
+- `caption_en`: English, 4 to 6 short paragraphs: what happened and on which date (copy the date as the source writes it and add a `facts` quote that contains it; if the saved source gives no date, leave the date out), the most striking finding with its numbers, one caveat, one concrete thing the reader can try, then a source line. It is posted first, above the Korean.
 - `caption_ko`: the same content in Korean, polite informal (해요체), not a word-for-word translation. The two captions must state the same facts. No English metaphors translated word for word.
 - No em dashes. Give dates, never "yesterday", "today", "this week", 어제 or 오늘: the post is read for weeks. `--check` rejects those words in a caption.
 - Do not end on a question that only fishes for comments ("What do you think?"). The rules on plain, unadvertised wording in section 2 apply to the captions too.
@@ -78,8 +78,8 @@ Run `python3 cards.py out/cards.json --check`. It checks the shape, looks up eve
 
 The owner's rule: a post must not read as machine-written, and must have nothing vague or odd in it. After `cards ok`, review the copy twice, every run.
 
-1. Your own pass. Read each card and both captions as a reader who has not seen the source, and fix every place where you can answer yes: Is this a slogan, a fragment or a forced contrast? Could a term, a benchmark name or "it" be unclear to that reader? Is it unclear who did what? Do the English and the Korean say different things? Would this sentence be wrong or strange a week from now?
-2. The second reader. Run `python3 cards.py out/cards.json --review`. It sends the copy to another model and prints its findings, or prints `review skipped: ...` when that reader is not available (then your own pass stands).
+1. Your own pass. Read each card and both captions as a reader who has not seen the source, and fix every place where you can answer yes: Is this a slogan, a fragment or a forced contrast? Could a term, a benchmark name or "it" be unclear to that reader? Is it unclear who did what? Do the English and the Korean say different things? Would a caption sentence be wrong or strange a week from now?
+2. The second reader. Run `python3 cards.py out/cards.json --review`. It sends the copy to another model and prints its findings, or prints `review skipped: ...` when that reader is not available. A skipped review, or a `--review` command that fails or is cut off, is not a failed step: your own pass stands and you go on.
 3. Judge each finding against the saved source, then apply the ones that are right. Reject a suggested wording that adds a fact, a number or a claim the source does not state, or that drops the maker's own wording where the wording is the fact. Do not ask the second reader again.
 4. Run `python3 cards.py out/cards.json --check` again until it prints `cards ok`.
 

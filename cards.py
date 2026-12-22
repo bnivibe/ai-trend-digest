@@ -10,7 +10,7 @@
 
 Nothing here publishes to Instagram: the owner picks what to post from the Discord channel.
 Env: AI_TREND_DISCORD_WEBHOOK (the digest's channel) and optionally CHROME (browser binary) and
-GEMINI_API_KEY (the second reader; without it --review prints the checklist and says it was skipped).
+GEMINI_API_KEY (the second reader; without it --review only says it was skipped).
 """
 import argparse
 import glob
@@ -41,7 +41,9 @@ MESSAGE_LIMIT = 2000   # one Discord message
 CAPTION_LIMIT = 2200   # Instagram's caption limit; the two languages and the tags share it
 MIN_SOURCE_CHARS = 500
 # Words that are wrong the day after the post goes up. Captions only: a card may say "Try today".
-STALE = re.compile(r"\b(?:yesterday|tomorrow|today|tonight|this (?:morning|week))\b|어제|오늘|내일|그저께|이번 주", re.I)
+# The Korean side must not fire inside other words: 오늘날, 이번 주제, 이번 주요, 영어제목.
+STALE = re.compile(r"\b(?:yesterday|tomorrow|today|tonight|this (?:morning|week))\b"
+                   r"|(?<![가-힣])(?:어제|오늘(?!날)|내일|그저께|이번 ?주(?![가-힣])|이번 ?주(?=에|의|는|부터|까지))", re.I)
 REVIEW_ENV = "GEMINI_API_KEY"
 REVIEW_MODEL = "gemini-3.8-flash"
 REVIEW_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
@@ -50,7 +52,7 @@ REVIEW_BRIEF = """You are a strict copy editor for an Instagram news account. Be
 Review it for exactly three things:
 1. Text that sounds machine-written: stock phrases, slogan-like fragments, forced contrasts, empty transitions, questions that only fish for comments.
 2. Anything vague or ambiguous: a reader who has not seen the source could not tell what is meant, or a term is used without explanation.
-3. Anything odd, unnatural or wrong in English or in Korean, places where the two captions say different things, and time words that go stale.
+3. Anything odd, unnatural or wrong in English or in Korean, places where the two captions say different things, and time words in a caption that go stale (a card may say "Try today").
 
 List each finding as: location (card number and field, or caption EN/KO), the exact quoted text, what is wrong in one sentence, and a concrete replacement of similar length. Most severe first, at most 12. Do not praise. Never invent a fact or a number that is not in the text; if a fix needs a fact you do not have, say so. If nothing is wrong, answer exactly: no findings."""
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium",
@@ -255,19 +257,25 @@ def review(data, key, opener=None):
     """Ask the second reader. Returns its findings as text; raises ReviewError when it cannot be reached.
 
     The key travels in a header only and is never part of a message."""
+    import http.client
     import urllib.error
     import urllib.request
     body = json.dumps({"contents": [{"role": "user", "parts": [{"text": review_prompt(data)}]}]}).encode("utf-8")
     req = urllib.request.Request(REVIEW_URL % REVIEW_MODEL, data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "x-goog-api-key": key, "User-Agent": UA})
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    req.add_unredirected_header("x-goog-api-key", key)   # never forwarded to another host
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=120) as resp:
+        # 60 s: shorter than the two minutes a routine's shell gives one command
+        with (opener or urllib.request.urlopen)(req, timeout=60) as resp:
             answer = json.loads(resp.read().decode("utf-8"))
-        return "".join(part.get("text", "") for part in answer["candidates"][0]["content"]["parts"]).strip()
+        text = "".join(part.get("text", "") for part in answer["candidates"][0]["content"]["parts"]).strip()
     except urllib.error.HTTPError as e:
         raise ReviewError("HTTP %s" % e.code)
-    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+    except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
         raise ReviewError(type(e).__name__)
+    if not text:
+        raise ReviewError("empty answer")
+    return text
 
 
 class ReviewError(Exception):
