@@ -50,10 +50,11 @@ class Validate(unittest.TestCase):
         d["cards"].append(d["cards"].pop(1))           # the action card is no longer last
         d["hashtags"] = ["AInews"]
         d["caption_en"] = "영어가 아님"
+        d["caption_ko"] += " 채널 @examplechannel 영상"   # an address such as a@example.org is not a mention
         d["facts"] = d["facts"][:1]
         text = "\n".join(cards.validate(d))
         for expected in ("pct 13 is not the number shown", "English only", "em dash", "action card is the last",
-                         "hashtags must be", "caption_en contains Korean", "at least 3 quotes"):
+                         "hashtags must be", "caption_en contains Korean", "not as an @ mention", "at least 3 quotes"):
             self.assertIn(expected, text)
 
     def test_malformed_rows_are_reported_not_crashed_on(self):

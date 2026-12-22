@@ -221,6 +221,8 @@ def validate(data):
         problems.append("caption_en contains Korean")
     if EM_DASH in ko + en:
         problems.append("caption: em dash")
+    if re.search(r"(?<![\w.])@\w", ko + en):   # an @name becomes a link to whichever account has that name
+        problems.append("caption: write a name in plain text, not as an @ mention")
     for name, text in (("caption_ko", ko), ("caption_en", en)):
         m = STALE.search(text)
         if m:
