@@ -33,7 +33,7 @@ def deck():
         "facts": [{"claim": "56 vs 31", "quote": "Model 2.0 scores 56% to Model 1.5’s 31% at a lower cost per run"},
                   {"claim": "price", "quote": "costs $4 per million input tokens and $20 per million output tokens"},
                   {"claim": "caveat", "quote": "may block some work until January 3"}],
-        "caption_ko": "예시 발표를 읽었어요.", "caption_en": "I read the example announcement.",
+        "caption_ko": "예시 발표를 읽었어요.", "caption_en": "I read the example announcement. Write to a@example.org.",
         "hashtags": ["#AInews", "#developers", "#example"],
     }
 
@@ -50,10 +50,11 @@ class Validate(unittest.TestCase):
         d["cards"].append(d["cards"].pop(1))           # the action card is no longer last
         d["hashtags"] = ["AInews"]
         d["caption_en"] = "영어가 아님"
+        d["caption_ko"] += " 채널 @examplechannel 영상"   # the mail address in the good deck is not a mention
         d["facts"] = d["facts"][:1]
         text = "\n".join(cards.validate(d))
         for expected in ("pct 13 is not the number shown", "English only", "em dash", "action card is the last",
-                         "hashtags must be", "caption_en contains Korean", "at least 3 quotes"):
+                         "hashtags must be", "caption_en contains Korean", "not as an @ mention", "at least 3 quotes"):
             self.assertIn(expected, text)
 
     def test_malformed_rows_are_reported_not_crashed_on(self):
