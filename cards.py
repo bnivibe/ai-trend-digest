@@ -10,6 +10,9 @@
   python3 cards.py out/cards.json --post       # --check, then post images and captions
   python3 cards.py out/cards.json --post --dry-run   # everything except the send
   python3 cards.py --failure "reason"          # post a short notice instead of cards
+  python3 cards.py --carded                    # list the stories already made into cards
+  python3 cards.py out/cards.json --record     # add this story to that list (--post does it too); the file needs only date_local, topic, source_url
+  python3 cards.py out/cards.json --check --again   # the owner asked for a story that is already on the list
 
 Nothing here publishes to Instagram: the owner picks what to post from the Discord channel.
 Env: AI_TREND_DISCORD_WEBHOOK (the digest's channel) and optionally CHROME (browser binary) and
@@ -48,6 +51,11 @@ MIN_SOURCE_CHARS = 500
 # The Korean side must not fire inside other words: 오늘날, 이번 주제, 이번 주요, 영어제목.
 STALE = re.compile(r"\b(?:yesterday|tomorrow|today|tonight|this (?:morning|week))\b"
                    r"|(?<![가-힣])(?:어제|오늘(?!날)|내일|그저께|이번 ?주(?![가-힣])|이번 ?주(?=에|의|는|부터|까지))", re.I)
+DATED = re.compile(r"(?:지난|최근|오는|이번|올해)\s*(?:\d{4}년\s*)?\d{1,2}월|지난\s?(?:주|달|해)(?:(?![가-힣])|(?=에|의|는|도|엔|부터|까지))"
+                   r"|\b(?:last|this past|earlier this) (?:week|month|year|january|february|march|april|june|july|august|"
+                   r"september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+LOG_REF = "claude/cards-log"   # a branch that holds one file: the stories already made into cards
+LOG_FILE = "carded.jsonl"
 REVIEW_ENV = "GEMINI_API_KEY"
 REVIEW_MODEL = "gemini-3.8-flash"
 REVIEW_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
@@ -225,9 +233,15 @@ def validate(data):
     if re.search(r"(?<![\w.])@\w", ko + "\n" + en):   # an @name becomes a link to whichever account has that name
         problems.append("caption: write a name in plain text, not as an @ mention")
     for name, text in (("caption_ko", ko), ("caption_en", en)):
-        m = STALE.search(text)
+        m = STALE.search(text) or DATED.search(text)
         if m:
-            problems.append("%s: %r goes stale after a day, give the date instead" % (name, m.group(0)))
+            problems.append("%s: %r goes stale after a day, give the date alone" % (name, m.group(0)))
+        seen = set()
+        for s in re.split(r"(?<=[.!?])\s+|\n+", text):
+            key = norm(s)
+            if len(key) >= 15 and key in seen:
+                problems.append("%s says the same sentence twice: %r" % (name, s.strip()[:60]))
+            seen.add(key)
     in_text = len(re.findall(r"(?<![\w/])#\w", ko + "\n" + en))   # Instagram counts a "#507" in the body as a hashtag too
     if not (isinstance(tags, list) and 3 <= len(tags) <= HASHTAG_LIMIT and all(re.fullmatch(r"#\w+", str(t)) for t in tags)):
         problems.append("hashtags must be 3 to %d words that each start with #" % HASHTAG_LIMIT)
@@ -303,6 +317,67 @@ def unchecked(data, primary, leads=()):
     return sorted(shown - known)
 
 
+def _git(args, cwd=None, data=None):
+    r = subprocess.run(["git"] + args, cwd=cwd or HERE, input=data, capture_output=True, timeout=60)   # this checkout, wherever it was called from
+    if r.returncode:
+        raise LogError(r.stderr.decode("utf-8", "replace").strip()[:200] or "git %s failed" % args[0])
+    return r.stdout.decode("utf-8", "replace")
+
+
+def carded(cwd=None):
+    """Stories already made into cards, oldest first: the lines of LOG_FILE on the LOG_REF branch."""
+    heads = _git(["ls-remote", "--heads", "origin", LOG_REF], cwd)
+    if not heads.strip():
+        return []
+    _git(["fetch", "-q", "origin", "+refs/heads/%s:refs/remotes/origin/%s" % (LOG_REF, LOG_REF)], cwd)
+    out = []
+    for line in _git(["show", "origin/%s:%s" % (LOG_REF, LOG_FILE)], cwd).splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("source_url"):
+            out.append(e)
+    return out
+
+
+def _same_page(a, b):
+    def bare(u):   # the address without scheme, www, tracking keys and a closing slash; the rest of the query and the fragment tell pages apart
+        u = re.sub(r"^https?://(www\.)?", "", str(u).strip())
+        u, _, frag = u.partition("#")
+        path, _, query = u.partition("?")
+        keep = "&".join(q for q in query.split("&") if q and not re.match(r"(utm_\w+|si|ref|fbclid|gclid)=", q))
+        return (path.rstrip("/") + ("?" + keep if keep else "") + ("#" + frag if frag else "")).lower()
+    return bare(a) == bare(b)
+
+
+def repeat_of(data, entries):
+    """The earlier entry that used this deck's source on another day, or None."""
+    for e in entries:
+        if _same_page(e.get("source_url"), data.get("source_url")) and e.get("date") != data.get("date_local"):
+            return e
+    return None
+
+
+def record(data, cwd=None):
+    """Append this deck to the log branch and push it. The working tree and the current branch are not touched."""
+    entries = carded(cwd)
+    if any(_same_page(e.get("source_url"), data["source_url"]) and e.get("date") == data["date_local"] for e in entries):
+        return "already recorded"
+    exists = bool(_git(["ls-remote", "--heads", "origin", LOG_REF], cwd).strip())
+    old = _git(["show", "origin/%s:%s" % (LOG_REF, LOG_FILE)], cwd) if exists else ""   # kept as it is, hand edits included
+    entry = {"date": str(data["date_local"]), "topic": str(data["topic"]), "source_url": str(data["source_url"])}
+    text = old + ("" if not old or old.endswith("\n") else "\n") + json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
+    blob = _git(["hash-object", "-w", "--stdin"], cwd, text.encode("utf-8")).strip()
+    tree = _git(["mktree"], cwd, ("100644 blob %s\t%s\n" % (blob, LOG_FILE)).encode("utf-8")).strip()
+    parent = ["-p", "origin/" + LOG_REF] if exists else []
+    who = ["-c", "user.name=AI Card News", "-c", "user.email=noreply@anthropic.com"]
+    message = "[claude] chore: record card topic %s\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" % data["date_local"]
+    commit = _git(who + ["commit-tree", tree] + parent + ["-m", message], cwd).strip()
+    _git(["push", "-q", "origin", "%s:refs/heads/%s" % (commit, LOG_REF)], cwd)
+    return "recorded"
+
+
 def caption(data):
     """The Instagram caption as it is pasted: English, then Korean, then the hashtags."""
     return "%s\n\n%s\n\n%s" % (data["caption_en"].strip(), data["caption_ko"].strip(), " ".join(data["hashtags"]))
@@ -374,6 +449,10 @@ def ask(prompt, key, opener=None):
     if not text:
         raise ReviewError("empty answer")
     return text
+
+
+class LogError(Exception):
+    pass
 
 
 class ReviewError(Exception):
@@ -477,6 +556,13 @@ def send(payload, webhook, files=(), opener=None):
     return post_discord.send_request(req, opener or urllib.request.urlopen)
 
 
+def note(data):
+    try:
+        return "%s: %s" % (record(data), data["topic"])
+    except (LogError, OSError, subprocess.SubprocessError) as e:
+        return "record skipped: %s" % e
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cards", nargs="?")
@@ -487,6 +573,9 @@ def main(argv=None):
     p.add_argument("--coldread", action="store_true")
     p.add_argument("--post", action="store_true")
     p.add_argument("--failure")
+    p.add_argument("--carded", action="store_true")
+    p.add_argument("--record", action="store_true")
+    p.add_argument("--again", action="store_true")
     p.add_argument("--prefix", default="")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
@@ -503,6 +592,14 @@ def main(argv=None):
             return 1
         print("saved %s: %d characters" % (path, n))
         return 0
+    if a.carded:
+        try:
+            entries = carded()
+        except (LogError, OSError, subprocess.SubprocessError) as e:
+            print("no list of earlier cards: %s" % e)
+            return 0
+        print("\n".join("%s · %s · %s" % (e.get("date"), e.get("topic"), e.get("source_url")) for e in entries) or "no earlier cards recorded")
+        return 0
     if a.failure:
         date, wd = post_discord.local_date()
         text = "%s⚠️ AI 카드 · %s (%s): 오늘은 카드가 없어요. %s" % (a.prefix + " " if a.prefix else "", date, wd, a.failure[:1500])
@@ -511,8 +608,8 @@ def main(argv=None):
             return 0
         print("posted: HTTP %s" % send({"content": text[:2000]}, webhook))
         return 0
-    if not a.cards or not (a.check or a.post or a.review or a.coldread):
-        p.error("give cards.json with --check, --review, --coldread or --post, or use --fetch or --failure")
+    if not a.cards or not (a.check or a.post or a.review or a.coldread or a.record):
+        p.error("give cards.json with --check, --review, --coldread, --post or --record, or use --fetch, --carded or --failure")
     with open(a.cards, encoding="utf-8") as f:
         data = json.load(f)
     if a.review or a.coldread:
@@ -529,9 +626,22 @@ def main(argv=None):
         except ReviewError as e:
             print("%s skipped: the second reader did not answer (%s)" % (step, e))
         return 0
+    if a.record and not (a.check or a.post):   # needs only date_local, topic and source_url, so a three-key file will do
+        if not (isinstance(data, dict) and all(str(data.get(k) or "").strip() for k in ("date_local", "topic", "source_url"))):
+            print("record needs date_local, topic and source_url")
+            return 1
+        print("would record: %s" % data["topic"] if a.dry_run else note(data))
+        return 0
     problems = validate(data)
     if not problems:
         problems = verify(data, corpus())
+    if not problems and not a.again:
+        try:
+            again = repeat_of(data, carded())
+        except (LogError, OSError, subprocess.SubprocessError):
+            again = None   # no list to compare with (offline, no remote): the check goes on without it
+        if again:
+            problems = ["this source was already made into cards on %s (%s): pick another story (--again when the owner asked for this one)" % (again.get("date"), again.get("topic"))]
     if problems:
         print("cards invalid:\n  " + "\n  ".join(problems))
         return 1
@@ -543,6 +653,8 @@ def main(argv=None):
     loose = unchecked(data, corpus(leads=False), lead_addresses()) if lead_files() else []
     if loose:
         print("not checked against a primary source: %s" % ", ".join(loose))
+    if a.record and not a.post:
+        print(note(data))
     if not a.post:
         return 0
     texts = messages(data, a.prefix, loose)
@@ -555,6 +667,8 @@ def main(argv=None):
     print("posted: HTTP %s" % send({"content": texts[0]}, webhook, paths))
     for t in texts[1:]:
         print("posted: HTTP %s" % send({"content": t}, webhook))
+    if not a.prefix:   # a test post is not a card the owner was shown as today's
+        print(note(data))
     return 0
 
 

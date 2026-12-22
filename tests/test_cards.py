@@ -436,3 +436,68 @@ class Prompts(unittest.TestCase):
         with open(os.path.join(here, "cards", "template.html"), encoding="utf-8") as f:
             self.assertIn(".t-%s{" % theme["theme"], f.read())
         self.assertEqual(set(theme), {"theme", "series", "handle"})
+
+_real_carded = cards.carded
+
+
+def setUpModule():
+    cards.carded = lambda cwd=None: []   # no test reaches the real remote
+
+
+def tearDownModule():
+    cards.carded = _real_carded
+
+
+class CardedLogTest(unittest.TestCase):
+    def test_record_then_list_then_refuse_the_same_source_on_another_day(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = os.path.join(tmp, "origin.git"), os.path.join(tmp, "work")
+            subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
+            subprocess.run(["git", "clone", "-q", origin, work], check=True, capture_output=True)
+            self.assertEqual(_real_carded(work), [])
+            first = deck()
+            with mock.patch.object(cards, "carded", _real_carded):
+                self.assertEqual(cards.record(first, work), "recorded")
+                self.assertEqual(cards.record(first, work), "already recorded")
+                second = dict(deck(), date_local="2026-09-10", topic="Other", source_url="https://example.org/other")
+                self.assertEqual(cards.record(second, work), "recorded")
+            entries = _real_carded(work)
+            self.assertEqual([e["topic"] for e in entries], ["Model 2.0", "Other"])
+            self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True).stdout, b"")
+            self.assertIsNone(cards.repeat_of(first, entries))          # the same day: a re-run of today's deck
+            later = dict(deck(), date_local="2026-09-11", source_url="http://www.example.org/release/?utm_source=x")
+            self.assertEqual(cards.repeat_of(later, entries)["date"], "2026-09-09")
+            self.assertIsNone(cards.repeat_of(dict(later, source_url="https://example.org/release-notes"), entries))
+            self.assertFalse(cards._same_page("https://video.example.org/watch?v=aaa", "https://video.example.org/watch?v=bbb"))
+            self.assertFalse(cards._same_page("https://example.org/changelog#v2", "https://example.org/changelog#v3"))
+            with mock.patch.object(cards, "carded", _real_carded):   # a later remake is a new line; nothing already there is rewritten
+                self.assertEqual(cards.record(dict(first, date_local="2026-10-01"), work), "recorded")
+            self.assertEqual(len(_real_carded(work)), 3)
+
+    def test_check_refuses_a_story_already_carded(self):
+        d = dict(deck(), date_local="2026-09-12")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cards, "verify", lambda data, text: []), \
+                mock.patch.object(cards, "carded", lambda cwd=None: [{"date": "2026-09-09", "topic": "Model 2.0", "source_url": d["source_url"]}]):
+            path = os.path.join(tmp, "cards.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            with mock.patch("builtins.print") as out:
+                self.assertEqual(cards.main([path, "--check"]), 1)
+            self.assertIn("already made into cards on 2026-09-09", out.call_args_list[0][0][0])
+            with mock.patch("builtins.print"), mock.patch("cards.render", return_value=(["a.png"], [])):
+                self.assertEqual(cards.main([path, "--check", "--again"]), 0)
+            with mock.patch("builtins.print") as out, mock.patch.object(cards, "record", return_value="recorded") as rec:
+                self.assertEqual(cards.main([path, "--record"]), 0)   # no check, no drawing: three keys are enough
+            rec.assert_called_once()
+            self.assertEqual(out.call_args_list[0][0][0], "recorded: Model 2.0")
+
+    def test_caption_says_each_thing_once_and_dates_stand_alone(self):
+        d = deck()
+        d["caption_ko"] += "\n\n\uc774\uc804 \ubaa8\ub378\uc740 \ud55c \ubc88\ub3c4 \ub05d\ub0b4\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc774\uc804 \ubaa8\ub378\uc740 \ud55c \ubc88\ub3c4 \ub05d\ub0b4\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4."
+        self.assertTrue(any("same sentence twice" in p for p in cards.validate(d)))
+        for bad in ("\uc9c0\ub09c 12\uc6d4 21\uc77c\uc5d0", "\ucd5c\uadfc 2026\ub144 3\uc6d4", "\uc9c0\ub09c\ub2ec \uacf5\uac1c", "\uc9c0\ub09c\ub2ec\uc5d0 \uacf5\uac1c", "\uc9c0\ub09c\ud574\ubd80\ud130", "came out last December", "earlier this month"):
+            self.assertIsNotNone(cards.DATED.search(bad), bad)
+        for ok in ("12\uc6d4 21\uc77c\uc5d0", "\uc9c0\ub09c\ud55c \uc791\uc5c5", "this may break", "the last model", "on December 21"):
+            self.assertIsNone(cards.DATED.search(ok), ok)
+
