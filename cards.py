@@ -67,6 +67,7 @@ Answer in this order, briefly:
 4. Up to three questions the cards raised and never answered.
 
 Do not rewrite the text and do not guess at facts."""
+ADDRESS = re.compile(r"(?:https?://)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/\S*", re.I)
 LEAD = "lead-"   # a saved file with this name prefix is a lead: what pointed to the story, not who made the thing
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium",
            "chromium-browser", "/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")
@@ -290,7 +291,7 @@ def unchecked(data, primary, leads=()):
             known |= numbers(quote)
     shown = set()
     for text in [" ".join(card_texts(c)) for c in data.get("cards") or []] + [str(data.get("caption_en") or "")]:
-        shown |= numbers(norm(text))
+        shown |= numbers(norm(ADDRESS.sub(" ", text)))   # digits inside a printed address are not a claim
     return sorted(shown - known)
 
 

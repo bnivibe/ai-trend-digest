@@ -311,6 +311,9 @@ class Leads(unittest.TestCase):
         d["source_url"] = "https://example.org/watch?v=ab4321x"   # digits in a lead's own address prove nothing
         self.assertEqual(cards.unchecked(d, primary), [])
         self.assertEqual(cards.unchecked(d, primary, {"https://example.org/watch?v=ab4321x"}), ["4321"])
+        d["cards"][1]["body"] = "See the video."
+        d["cards"][-1]["src"] = "Source: example.org/watch?v=ab9x7\nShort link: exmpl.be/k9w4"   # a printed address is not a number
+        self.assertEqual(cards.unchecked(d, primary, {"https://example.org/watch?v=ab4321x"}), [])
 
     def test_check_names_unchecked_numbers_only_when_a_lead_was_saved(self):
         d = deck()
@@ -328,8 +331,11 @@ class Leads(unittest.TestCase):
                     self.assertEqual(cards.main([path, "--check"]), 0)
                 return [c[0][0] for c in out.call_args_list]
             with open(os.path.join(cards.SRC_DIR, "1.txt"), "w", encoding="utf-8") as f:
-                f.write("https://example.org/release\n" + SOURCE + " A video says 4,321 clicks in the test.")
-            self.assertEqual(len(said()), 1)   # no lead file: the run prints what it always did
+                f.write("https://example.org/release\n" + SOURCE)
+            with open(os.path.join(tmp, "candidates.json"), "w", encoding="utf-8") as f:
+                json.dump({"candidates": [{"title": "talk", "snippet": "A video says 4,321 clicks in the test"}]}, f)
+            with mock.patch("cards.corpus", side_effect=lambda leads=True, c=cards.corpus: c(os.path.join(tmp, "candidates.json"), leads)):
+                self.assertEqual(said(), ["cards ok: 1 images in %s" % cards.IMG_DIR])   # no lead file: nothing new is printed
             with open(os.path.join(cards.SRC_DIR, "1.txt"), "w", encoding="utf-8") as f:
                 f.write("https://example.org/release\n" + SOURCE)
             with open(os.path.join(cards.SRC_DIR, "lead-2.txt"), "w", encoding="utf-8") as f:
