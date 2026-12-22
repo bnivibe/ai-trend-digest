@@ -53,9 +53,12 @@ Skipped sources are listed in `meta.skipped` and do not count toward `sources_to
 python3 cards.py --fetch https://example.org/the-announcement    # saves out/card-src/1.txt
 # write out/cards.json by following prompt/cards.md
 python3 cards.py out/cards.json --check                          # facts, drawing, fit
+python3 cards.py out/cards.json --review                         # second reader, needs GEMINI_API_KEY
 python3 cards.py out/cards.json --post --prefix "[TEST]"         # needs AI_TREND_DISCORD_WEBHOOK
 ```
 
+- Copy review (owner's rule, 2026-12-22: nothing that reads as machine-written, vague or odd): `prompt/cards.md` section 6 has the writer review its own copy and then call `--review`, which sends the card text and captions to Gemini (`gemini-3.8-flash`) and prints its findings. The writer applies only the findings the saved source supports. `review skipped: no second reader` means `GEMINI_API_KEY` is not set in the environment; `review skipped: the second reader did not answer (...)` means the call failed (a blocked host shows as `URLError`, add `generativelanguage.googleapis.com` to the environment's network list). A skipped review never stops the cards.
+- Discord gets three messages: the images, the English caption, then the Korean caption with the hashtags. Pasted in that order they are the Instagram caption (English first).
 - `out/card-src/` holds what the run read. Delete it before starting another story by hand, because the fact check accepts a number found in any file there.
 - `cards invalid: ... not in the source text`: the card states a figure or quote the saved page does not contain. Fix the card, never the check.
 - `cards do not fit`: shorten the named card's text. The limits in `prompt/cards.md` are guides; the browser measurement decides.

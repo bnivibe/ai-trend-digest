@@ -67,7 +67,7 @@ class Validate(unittest.TestCase):
 
     def test_each_caption_must_fit_one_message(self):
         d = deck()
-        d["caption_ko"] = "가" * 2001
+        d["caption_ko"] = "가" * 1990   # fits alone, not with its hashtags
         self.assertTrue(any("one Discord message" in p for p in cards.validate(d)))
 
     def test_caption_limit_counts_both_languages(self):
@@ -172,6 +172,9 @@ class Send(unittest.TestCase):
         self.assertTrue(texts[0].startswith("[TEST] "))
         self.assertIn("<https://example.org/release>", texts[0])
         self.assertTrue(texts[2].endswith("#AInews #developers #example"))
+        self.assertFalse(cards.HANGUL.search(texts[1]))   # English first, so pasting in order gives the caption
+        self.assertTrue(cards.HANGUL.search(texts[2]))
+        self.assertTrue(cards.caption(deck()).startswith(deck()["caption_en"].strip()))
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "card-01.png")
             with open(path, "wb") as f:
@@ -207,11 +210,78 @@ class Send(unittest.TestCase):
             self.assertIn("send skipped", out.call_args[0][0])
 
 
+class Review(unittest.TestCase):
+    def test_stale_time_words_are_rejected_in_captions_only(self):
+        d = deck()
+        d["caption_en"] += " It came out yesterday."
+        d["caption_ko"] += " 어제 나왔어요."
+        problems = [x for x in cards.validate(d) if "stale" in x]
+        self.assertEqual(len(problems), 2)
+        d = deck()
+        d["cards"][-1]["kicker"] = "Try today"
+        self.assertFalse([x for x in cards.validate(d) if "stale" in x])
+
+    def test_review_sends_the_copy_and_keeps_the_key_out_of_messages(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": "no findings"}]}}]}).encode()
+        opener = mock.Mock(return_value=answer)
+        self.assertEqual(cards.review(deck(), "k-123", opener=opener), "no findings")
+        req = opener.call_args[0][0]
+        self.assertNotIn("k-123", req.full_url)
+        self.assertEqual(req.unredirected_hdrs.get("X-goog-api-key"), "k-123")
+        self.assertNotIn("X-goog-api-key", req.headers)   # so a redirect cannot carry it elsewhere
+        sent = json.loads(req.data)["contents"][0]["parts"][0]["text"]
+        self.assertIn("=== CAPTION KO ===", sent)
+        self.assertIn(deck()["cards"][0]["title"].split("\n")[0], sent)
+        err = urllib.error.HTTPError("http://g", 429, "quota", {}, io.BytesIO(b"k-123"))
+        with self.assertRaises(cards.ReviewError) as cm:
+            cards.review(deck(), "k-123", opener=mock.Mock(side_effect=err))
+        self.assertEqual(str(cm.exception), "HTTP 429")
+        import http.client
+        for failure in (http.client.IncompleteRead(b""), TimeoutError(), ValueError("k-123")):
+            with self.assertRaises(cards.ReviewError) as cm:
+                cards.review(deck(), "k-123", opener=mock.Mock(side_effect=failure))
+            self.assertNotIn("k-123", str(cm.exception))
+        for shape in ({"candidates": [{"content": {"parts": ["text"]}}]}, {"candidates": [{"content": {"parts": [{"text": " "}]}}]}, []):
+            answer.__enter__.return_value.read.return_value = json.dumps(shape).encode()
+            with self.assertRaises(cards.ReviewError):
+                cards.review(deck(), "k-123", opener=opener)
+
+    def test_stale_check_leaves_ordinary_korean_and_dates_alone(self):
+        for ok in ("이번 주요 변경은 가격이에요.", "이번 주제는 퍼즐이에요.", "오늘날 모델은 달라요.", "영어제목은 그대로예요.", "12월 21일에 나왔어요."):
+            self.assertIsNone(cards.STALE.search(ok), ok)
+        for bad in ("이번 주에 나왔어요.", "이번주 소식", "오늘 나왔어요.", "어제는 없었어요.", "Out this week.", "Try it Today"):
+            self.assertIsNotNone(cards.STALE.search(bad), bad)
+
+    def test_a_failed_review_call_is_skipped_not_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cards.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(deck(), f)
+            with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k-123"}), mock.patch("builtins.print") as out, \
+                    mock.patch("cards.review", side_effect=cards.ReviewError("HTTP 503")):
+                self.assertEqual(cards.main([path, "--review"]), 0)
+            self.assertIn("review skipped", out.call_args[0][0])
+            self.assertNotIn("k-123", out.call_args[0][0])
+
+    def test_review_without_a_key_is_skipped_and_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cards.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(deck(), f)
+            with mock.patch.dict(os.environ, {}, clear=False), mock.patch("builtins.print") as out:
+                os.environ.pop("GEMINI_API_KEY", None)
+                self.assertEqual(cards.main([path, "--review"]), 0)
+            self.assertIn("review skipped", out.call_args[0][0])
+
+
 class Prompts(unittest.TestCase):
     def test_prompts_have_no_em_dash_and_name_the_checks(self):
         for name in ("cards.md", "cards-routine.md"):
             self.assertNotIn("\u2014", read(name), name)
         self.assertIn("--check", read("cards.md"))
+        self.assertIn("--review", read("cards.md"))
         self.assertIn("prompt/cards.md", read("cards-routine.md"))
 
     def test_schema_example_in_prompt_is_valid_json(self):

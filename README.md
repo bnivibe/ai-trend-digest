@@ -26,7 +26,7 @@ cloud routine since September 2026.
 ## Card news
 
 A second routine turns the day's top story into an Instagram-size carousel (6 to 8 cards,
-1080x1350, English) with a caption in Korean and English, and posts it to the same Discord
+1080x1350, English) with a caption in English and Korean, and posts it to the same Discord
 channel for review. Nothing is published to Instagram by the code: the owner picks what to
 post.
 
@@ -52,7 +52,7 @@ The look lives in `cards/template.html` (a theme is one block of CSS variables) 
 - Every keyword list in `config.json` has a cap, enforced by a test.
 - The Discord webhook is read only from an environment variable and never stored in the
   repository.
-- 106 unit tests run offline against [trimmed captures](tests/fixtures/minimize.py) of real
+- 111 unit tests run offline against [trimmed captures](tests/fixtures/minimize.py) of real
   responses.
 
 ## What broke, and what changed
