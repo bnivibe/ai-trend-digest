@@ -318,7 +318,7 @@ def unchecked(data, primary, leads=()):
 
 
 def _git(args, cwd=None, data=None):
-    r = subprocess.run(["git"] + args, cwd=cwd, input=data, capture_output=True, timeout=60)
+    r = subprocess.run(["git"] + args, cwd=cwd or HERE, input=data, capture_output=True, timeout=60)   # this checkout, wherever it was called from
     if r.returncode:
         raise LogError(r.stderr.decode("utf-8", "replace").strip()[:200] or "git %s failed" % args[0])
     return r.stdout.decode("utf-8", "replace")
@@ -627,10 +627,10 @@ def main(argv=None):
             print("%s skipped: the second reader did not answer (%s)" % (step, e))
         return 0
     if a.record and not (a.check or a.post):   # needs only date_local, topic and source_url, so a three-key file will do
-        if not all(str(data.get(k) or "").strip() for k in ("date_local", "topic", "source_url")):
+        if not (isinstance(data, dict) and all(str(data.get(k) or "").strip() for k in ("date_local", "topic", "source_url"))):
             print("record needs date_local, topic and source_url")
             return 1
-        print(note(data))
+        print("would record: %s" % data["topic"] if a.dry_run else note(data))
         return 0
     problems = validate(data)
     if not problems:
