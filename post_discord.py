@@ -127,14 +127,11 @@ def enforce_budget(payload):
     return payload
 
 
-def post(payload, webhook, sleep=time.sleep):
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    url = webhook + ("&" if "?" in webhook else "?") + "wait=true"
+def send_request(req, opener=urllib.request.urlopen, sleep=time.sleep):
+    """Send one prepared webhook request, retrying on rate limits, server errors and network errors."""
     for attempt in range(3):
-        req = urllib.request.Request(url, data=data, method="POST",
-                                     headers={"Content-Type": "application/json", "User-Agent": UA})
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with opener(req, timeout=20) as r:
                 return r.status
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:300]
@@ -147,6 +144,14 @@ def post(payload, webhook, sleep=time.sleep):
                 sleep((2, 4)[attempt])
                 continue
             raise SystemExit("discord network error: %s" % e)
+
+
+def post(payload, webhook, sleep=time.sleep):
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    url = webhook + ("&" if "?" in webhook else "?") + "wait=true"
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    return send_request(req, lambda r, timeout: urllib.request.urlopen(r, timeout=timeout), sleep)
 
 
 def main(argv=None):
