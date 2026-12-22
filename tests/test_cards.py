@@ -276,12 +276,138 @@ class Review(unittest.TestCase):
             self.assertIn("review skipped", out.call_args[0][0])
 
 
+class Leads(unittest.TestCase):
+    def test_a_lead_is_saved_apart_and_left_out_of_the_primary_text(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cards, "SRC_DIR", os.path.join(tmp, "src")):
+            self.assertEqual(cards.lead_files(), [])
+            lead, _ = cards.save_source("https://example.org/video", fetcher=lambda url, retries: "<p>%s</p>" % ("A video says 4,321 clicks. " * 30), lead=True)
+            first, _ = cards.save_source("https://example.org/release", fetcher=lambda url, retries: "<p>%s</p>" % (SOURCE * 3))
+            self.assertTrue(lead.endswith("lead-1.txt"))
+            self.assertTrue(first.endswith(os.sep + "2.txt"))
+            self.assertEqual(cards.lead_files(), [lead])
+            self.assertEqual(cards.lead_addresses(), {"https://example.org/video"})
+            cand = os.path.join(tmp, "candidates.json")
+            with open(cand, "w", encoding="utf-8") as f:
+                json.dump({"candidates": [{"title": "A talk about it", "snippet": "someone repeats 4,321 clicks"}]}, f)
+            self.assertIn("someone repeats 4,321 clicks", cards.corpus(cand))
+            primary = cards.corpus(cand, leads=False)   # no lead, and no collector snippet either
+            self.assertNotIn("4,321 clicks", primary)
+            self.assertIn("model 2.0 scores 56%", primary)
+            os.remove(lead)   # a removed file must not make the next save overwrite 2.txt
+            third, _ = cards.save_source("https://example.org/more", fetcher=lambda url, retries: "<p>%s</p>" % (SOURCE * 3))
+            self.assertTrue(third.endswith(os.sep + "3.txt"))
+
+    def test_numbers_that_only_a_lead_states_are_listed(self):
+        d = deck()
+        primary = cards.norm(SOURCE)
+        self.assertEqual(cards.unchecked(d, primary), [])
+        d["cards"][1]["body"] = "The video counted 4,321 clicks on December 9."
+        d["facts"] += [{"claim": "clicks", "quote": "A video says 4,321 clicks in the test"},
+                       {"claim": "video date", "quote": "This video was published on December 9", "first_hand": True}]
+        self.assertEqual(cards.unchecked(d, primary), ["4321"])
+        d["facts"][-2]["first_hand"] = "yes"   # only a real true counts
+        self.assertEqual(cards.unchecked(d, primary), ["4321"])
+        self.assertEqual(cards.unchecked(d, primary + " a video says 4,321 clicks in the test"), [])
+        d["source_url"] = "https://example.org/watch?v=ab4321x"   # digits in a lead's own address prove nothing
+        self.assertEqual(cards.unchecked(d, primary), [])
+        self.assertEqual(cards.unchecked(d, primary, {"https://example.org/watch?v=ab4321x"}), ["4321"])
+        d["cards"][1]["body"] = "See the video."
+        d["cards"][-1]["src"] = "Source: example.org/watch?v=ab9x7\nShort link: exmpl.be/k9w4"   # a printed address is not a number
+        self.assertEqual(cards.unchecked(d, primary, {"https://example.org/watch?v=ab4321x"}), [])
+
+    def test_check_names_unchecked_numbers_only_when_a_lead_was_saved(self):
+        d = deck()
+        d["cards"][1]["body"] = "The video counted 4,321 clicks."
+        d["facts"].append({"claim": "clicks", "quote": "A video says 4,321 clicks in the test"})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cards, "SRC_DIR", os.path.join(tmp, "src")), \
+                mock.patch("cards.render", return_value=(["a.png"], [])):
+            os.makedirs(cards.SRC_DIR)
+            path = os.path.join(tmp, "cards.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+
+            def said():
+                with mock.patch("builtins.print") as out:
+                    self.assertEqual(cards.main([path, "--check"]), 0)
+                return [c[0][0] for c in out.call_args_list]
+            with open(os.path.join(cards.SRC_DIR, "1.txt"), "w", encoding="utf-8") as f:
+                f.write("https://example.org/release\n" + SOURCE)
+            with open(os.path.join(tmp, "candidates.json"), "w", encoding="utf-8") as f:
+                json.dump({"candidates": [{"title": "talk", "snippet": "A video says 4,321 clicks in the test"}]}, f)
+            with mock.patch("cards.corpus", side_effect=lambda leads=True, c=cards.corpus: c(os.path.join(tmp, "candidates.json"), leads)):
+                self.assertEqual(said(), ["cards ok: 1 images in %s" % cards.IMG_DIR])   # no lead file: nothing new is printed
+            with open(os.path.join(cards.SRC_DIR, "1.txt"), "w", encoding="utf-8") as f:
+                f.write("https://example.org/release\n" + SOURCE)
+            with open(os.path.join(cards.SRC_DIR, "lead-2.txt"), "w", encoding="utf-8") as f:
+                f.write("https://example.org/video\nA video says 4,321 clicks in the test.")
+            self.assertEqual(said()[1], "not checked against a primary source: 4321")
+
+    def test_the_owner_sees_unchecked_numbers_in_the_first_message(self):
+        self.assertNotIn("1차 자료", cards.messages(deck())[0])
+        texts = cards.messages(deck(), loose=["12", "4321"])
+        self.assertIn("1차 자료와 대조하지 못한 숫자: 12, 4321", texts[0])
+        self.assertNotIn("1차 자료", texts[1] + texts[2])
+
+
+class ColdRead(unittest.TestCase):
+    def test_the_cold_reader_gets_only_what_is_printed_on_the_cards(self):
+        d = deck()
+        sent = cards.cold_prompt(d)
+        self.assertIn("--- card 2 ---", sent)
+        self.assertIn("Scored 56%", sent)            # bold marks removed
+        self.assertNotIn("**", sent.split("--- card 1 ---", 1)[1])
+        for hidden in (d["caption_en"], d["caption_ko"], d["facts"][0]["quote"], '"type"', "#AInews"):
+            self.assertNotIn(hidden, sent)
+        d["cards"][2]["body"] = "Per million tokens."
+        d["cards"][4]["body"] = "never drawn on a notes card"
+        sent = cards.reader_text(d)
+        card3 = sent.split("--- card 3 ---")[1].split("--- card 4 ---")[0].split("\n")
+        self.assertEqual(card3[1:-1], ["Price", "Prices", "Input", "$4", "Output", "$20", "Per million tokens.", "Example Labs"])   # as drawn
+        self.assertNotIn("never drawn", sent)
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            cards.main(["x.json", "--review", "--coldread"])
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            cards.main(["x.json", "--check", "--lead"])
+
+    def run_main(self, args, env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cards.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(deck(), f)
+            with mock.patch.dict(os.environ, env or {}, clear=False), mock.patch("builtins.print") as out:
+                if not env:
+                    os.environ.pop("GEMINI_API_KEY", None)
+                code = cards.main([path] + args)
+            return code, out.call_args[0][0]
+
+    def test_cold_read_is_skipped_without_a_key_and_when_the_call_fails(self):
+        self.assertEqual(self.run_main(["--coldread"]), (0, "cold read skipped: no second reader (GEMINI_API_KEY unset)"))
+        with mock.patch("cards.ask", side_effect=cards.ReviewError("HTTP 503")):
+            code, said = self.run_main(["--coldread"], {"GEMINI_API_KEY": "k-123"})
+        self.assertEqual(code, 0)
+        self.assertIn("cold read skipped", said)
+        self.assertNotIn("k-123", said)
+
+    def test_cold_read_prints_the_answer_and_dry_run_prints_what_is_sent(self):
+        with mock.patch("cards.ask", return_value="card 2: clear") as ask:
+            code, said = self.run_main(["--coldread"], {"GEMINI_API_KEY": "k-123"})
+        self.assertEqual((code, said), (0, "cold reader:\ncard 2: clear"))
+        self.assertEqual(ask.call_args[0], (cards.cold_prompt(deck()), "k-123"))
+        with mock.patch("cards.ask") as ask:
+            self.assertEqual(self.run_main(["--coldread", "--dry-run"], {"GEMINI_API_KEY": "k-123"}), (0, cards.cold_prompt(deck())))
+            self.assertEqual(self.run_main(["--review", "--dry-run"]), (0, cards.review_prompt(deck())))
+            ask.assert_not_called()
+
+
 class Prompts(unittest.TestCase):
     def test_prompts_have_no_em_dash_and_name_the_checks(self):
         for name in ("cards.md", "cards-routine.md"):
             self.assertNotIn("\u2014", read(name), name)
         self.assertIn("--check", read("cards.md"))
         self.assertIn("--review", read("cards.md"))
+        self.assertIn("--coldread", read("cards.md"))
+        self.assertIn("--lead", read("cards.md"))
+        self.assertIn("--coldread", read("cards-routine.md"))
         self.assertIn("prompt/cards.md", read("cards-routine.md"))
 
     def test_schema_example_in_prompt_is_valid_json(self):

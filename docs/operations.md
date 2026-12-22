@@ -54,10 +54,14 @@ python3 cards.py --fetch https://example.org/the-announcement    # saves out/car
 # write out/cards.json by following prompt/cards.md
 python3 cards.py out/cards.json --check                          # facts, drawing, fit
 python3 cards.py out/cards.json --review                         # second reader, needs GEMINI_API_KEY
+python3 cards.py out/cards.json --coldread                       # a reader who sees only the card text, same key
+python3 cards.py --fetch <url> --lead                            # save a lead the owner gave (video page, article)
 python3 cards.py out/cards.json --post --prefix "[TEST]"         # needs AI_TREND_DISCORD_WEBHOOK
 ```
 
 - Copy review (owner's rule, 2026-12-22: nothing that reads as machine-written, vague or odd): `prompt/cards.md` section 6 has the writer review its own copy and then call `--review`, which sends the card text and captions to Gemini (`gemini-3.8-flash`) and prints its findings. The writer applies only the findings the saved source supports. `review skipped: no second reader` means `GEMINI_API_KEY` is not set in the environment; `review skipped: the second reader did not answer (...)` means the call failed (a blocked host shows as `URLError`, add `generativelanguage.googleapis.com` to the environment's network list). A skipped review never stops the cards.
+- Cold read (owner, 2026-12-22): `prompt/cards.md` section 7. `--coldread` sends only the text printed on the cards to the same model and asks what a reader who knows nothing understood and where they got stuck. `--coldread --dry-run` (and `--review --dry-run`) prints what is sent, so the text can be handed to another reader, for example `ask-gemini -f` on the laptop or a fresh subagent. `cold read skipped: ...` means the same as for the review and never stops the cards.
+- Primary sources (owner, 2026-12-22): `prompt/cards.md` section 8 covers a story from a link the owner gives. The link is saved as a lead (`out/card-src/lead-N.txt`), the facts are quoted from primary sources saved without `--lead`, and `--check` prints `not checked against a primary source: ...` for every number that only the lead states. The same list is added to the first Discord message. A fact marked `"first_hand": true` counts as checked: the lead is itself the first-hand source of it.
 - Discord gets three messages: the images, the English caption, then the Korean caption with the hashtags. Pasted in that order they are the Instagram caption (English first).
 - `out/card-src/` holds what the run read. Delete it before starting another story by hand, because the fact check accepts a number found in any file there.
 - `cards invalid: ... not in the source text`: the card states a figure or quote the saved page does not contain. Fix the card, never the check.
