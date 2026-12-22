@@ -55,7 +55,7 @@ REVIEW_BRIEF = """You are a strict copy editor for an Instagram news account. Be
 Review it for exactly three things:
 1. Text that sounds machine-written: stock phrases, slogan-like fragments, forced contrasts, empty transitions, questions that only fish for comments.
 2. Anything vague or ambiguous: a reader who has not seen the source could not tell what is meant, or a term is used without explanation.
-3. Anything odd, unnatural or wrong in English or in Korean, places where the two captions say different things, and time words in a caption that go stale (a card may say "Try today").
+3. Anything odd, unnatural or wrong in English or in Korean (the Korean caption is meant to end its sentences in 합니다체, may open with one noun phrase that names the thing, and its source line ends in a noun: do not report those), places where the two captions say different things, and time words in a caption that go stale (a card may say "Try today").
 
 List each finding as: location (card number and field, or caption EN/KO), the exact quoted text, what is wrong in one sentence, and a concrete replacement of similar length. Most severe first, at most 12. Do not praise. Never invent a fact or a number that is not in the text; if a fix needs a fact you do not have, say so. If nothing is wrong, answer exactly: no findings."""
 COLD_BRIEF = """You are scrolling Instagram and stop at this carousel post. You know nothing about the story and have not seen its source. Below is only the text printed on each card image, in order. Use nothing you know from elsewhere.
@@ -221,7 +221,7 @@ def validate(data):
         problems.append("caption_en contains Korean")
     if EM_DASH in ko + en:
         problems.append("caption: em dash")
-    if re.search(r"(?<![\w.])@\w", ko + en):   # an @name becomes a link to whichever account has that name
+    if re.search(r"(?<![\w.])@\w", ko + "\n" + en):   # an @name becomes a link to whichever account has that name
         problems.append("caption: write a name in plain text, not as an @ mention")
     for name, text in (("caption_ko", ko), ("caption_en", en)):
         m = STALE.search(text)
