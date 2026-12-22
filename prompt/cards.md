@@ -19,6 +19,9 @@ Read the saved file in `out/card-src/` in full. Everything on the cards comes fr
 - The cover promises the single most interesting finding. The last card is something the reader can do today.
 - Include at least one card on a limit, a cost or a caveat when the source gives one. When figures are the maker's own, say so in `src`.
 - Every number on a card or in the English caption must appear, as written, in one of your `facts` quotes (numbers in the source address are fine). Do not compute new numbers (no "twice as fast", no differences, no rounding to a new value). Words are fine when the source uses words ("two minutes").
+- Write like a person telling a colleague what they read, not like an advertisement. No slogans or clipped fragments ("Same price. Puzzle finished."), no forced contrasts ("not X, but Y"), no stock openers or closers ("Here is what changed", "The bottom line"), no kicker that only sounds clever ("Not everywhere"). A title states the finding itself ("Opus 5.6 finished the jigsaw puzzle").
+- Say what a thing is the first time it appears. A benchmark gets a few words on what it measures ("a business workflow test"); a setting or a term from the source ("Medium effort", "rollout") is explained or replaced by a plain word the source supports ("the effort setting at Medium", "per run").
+- Say who did what. "Each model moved the pieces with a mouse" is clear; "it was tested" is not. When the source says a model told the testers something, say whom it told.
 - `**bold**` marks the one phrase a card is about. `\n` breaks a line in a title.
 
 Card types (card 1 is `cover`, the last is `action`, the rest in the order that tells the story best):
@@ -36,8 +39,10 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 
 ## 3. Write the caption
 
-- `caption_ko`: Korean, polite informal (해요체), 4 to 6 short paragraphs: what happened, the most striking finding with its numbers, one caveat, a question to the reader, then a source line. No em dashes, no English metaphors translated word for word.
-- `caption_en`: the same content in English, not a word-for-word translation.
+- `caption_en`: English, 4 to 6 short paragraphs: what happened and on which date, the most striking finding with its numbers, one caveat, one concrete thing the reader can try, then a source line. It is posted first, above the Korean.
+- `caption_ko`: the same content in Korean, polite informal (해요체), not a word-for-word translation. The two captions must state the same facts. No English metaphors translated word for word.
+- No em dashes. Give dates, never "yesterday", "today", "this week", 어제 or 오늘: the post is read for weeks. `--check` rejects those words in a caption.
+- Do not end on a question that only fishes for comments ("What do you think?"). The rules on plain, unadvertised wording in section 2 apply to the captions too.
 - `hashtags`: 3 to 6, each one word starting with `#`.
 - The two captions and the hashtags together stay under 2,200 characters, and each caption under 2,000.
 
@@ -49,7 +54,7 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
   "topic": "Name of the story, under 60 characters",
   "source_url": "https://example.org/the-primary-source",
   "cards": [
-    {"type": "cover", "title": "Line one.\nLine two.", "sub": "One line that says what the cards answer", "big": "2.0"},
+    {"type": "cover", "title": "Line one\nline two", "sub": "One line that says what the cards answer", "big": "2.0"},
     {"type": "bars", "kicker": "Coding", "title": "Line one\nline two", "rows": [{"label": "Old model", "value": "31%", "pct": 31, "tone": "old"}, {"label": "New model", "value": "56%", "pct": 56}], "body": "One or two sentences with the **one phrase** that matters.", "src": "Maker's announcement, benchmark name"},
     {"type": "action", "kicker": "Try today", "title": "Line one\nline two", "lead": "One sentence.", "note": {"head": "Short heading", "text": "One or two sentences."}, "src": "Source: example.org/the-primary-source\nAll figures are the maker's own."}
   ],
@@ -68,6 +73,15 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 ## 5. Check
 
 Run `python3 cards.py out/cards.json --check`. It checks the shape, looks up every quote in what you saved and every number in those quotes, draws the cards and measures whether the text fits. Fix what it reports (shorten text that does not fit; remove or re-quote a fact it cannot find; never loosen a fact to make it pass) and run it again until it prints `cards ok`.
+
+## 6. Copy review
+
+The owner's rule: a post must not read as machine-written, and must have nothing vague or odd in it. After `cards ok`, review the copy twice, every run.
+
+1. Your own pass. Read each card and both captions as a reader who has not seen the source, and fix every place where you can answer yes: Is this a slogan, a fragment or a forced contrast? Could a term, a benchmark name or "it" be unclear to that reader? Is it unclear who did what? Do the English and the Korean say different things? Would this sentence be wrong or strange a week from now?
+2. The second reader. Run `python3 cards.py out/cards.json --review`. It sends the copy to another model and prints its findings, or prints `review skipped: ...` when that reader is not available (then your own pass stands).
+3. Judge each finding against the saved source, then apply the ones that are right. Reject a suggested wording that adds a fact, a number or a claim the source does not state, or that drops the maker's own wording where the wording is the fact. Do not ask the second reader again.
+4. Run `python3 cards.py out/cards.json --check` again until it prints `cards ok`.
 
 ## Quality bar
 
