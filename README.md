@@ -23,9 +23,27 @@ cloud routine since September 2026.
    message with five embeds. If collection fails it posts a failure notice instead, so the
    channel is never silent.
 
+## Card news
+
+A second routine turns the day's top story into an Instagram-size carousel (6 to 8 cards,
+1080x1350, English) with a caption in Korean and English, and posts it to the same Discord
+channel for review. Nothing is published to Instagram by the code: the owner picks what to
+post.
+
+1. Claude follows `prompt/cards.md`: it saves the story's primary source as text and writes
+   `out/cards.json` (card text, captions, and one source quote per claim).
+2. `cards.py` refuses the deck unless every quote and every number on a card is found in the
+   saved source text, then draws the cards from `cards/template.html` with headless Chrome
+   and measures in the browser whether the text fits.
+3. It posts the images and the two captions through the same webhook.
+
+The look lives in `cards/template.html` (a theme is one block of CSS variables) and
+`cards/theme.json` (theme, series name, account handle).
+
 ## Design choices
 
-- Python standard library only (3.9+), so the cloud sandbox installs nothing.
+- Python standard library only (3.9+), so the cloud sandbox installs nothing. Drawing the
+  cards also needs Chrome or Chromium, which the sandbox already has.
 - Sources run in parallel threads under one time budget (240 s). A host that fails twice
   at the network level, or keeps answering HTTP 429, is skipped for the rest of the run, so
   one blocked site costs seconds instead of stalling the run.
@@ -34,7 +52,7 @@ cloud routine since September 2026.
 - Every keyword list in `config.json` has a cap, enforced by a test.
 - The Discord webhook is read only from an environment variable and never stored in the
   repository.
-- 85 unit tests run offline against [trimmed captures](tests/fixtures/minimize.py) of real
+- 102 unit tests run offline against [trimmed captures](tests/fixtures/minimize.py) of real
   responses.
 
 ## What broke, and what changed

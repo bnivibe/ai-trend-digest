@@ -44,6 +44,25 @@ Skipped sources are listed in `meta.skipped` and do not count toward `sources_to
 - **Network access.** The cloud environment's settings have a **Network access** level (None / Trusted / Full / Custom) and an **Environment variables** box in .env format. The default "Trusted" level blocks every source host with "Tunnel connection failed: 403 Forbidden" (verified 2026-09-09 on both environments), so the routine's environment needs **Custom** with these domains, or **Full**: `www.youtube.com`, `youtube.com`, `syndication.twitter.com`, `cdn.syndication.twimg.com`, `hn.algolia.com`, `github.com`, `www.reddit.com`, `reddit.com`, `discord.com`. Environment variables are visible to anyone using the environment; on a personal account that is the owner alone, and a Discord webhook can be revoked in Discord at any time.
 - "Why did it not arrive": read the routine's run history and the log of the last run. No message and no failure notice means the routine did not fire or could not reach Discord.
 
+## Card news routine
+
+- Routine name: `AI Card News (daily 07:30 Vancouver)`; message = `prompt/cards-routine.md` verbatim; same environment and webhook variable as the digest; cron `30 14 * * *` (UTC, see the note on B.C. time above). It runs half an hour after the digest so the two collector runs do not hit Reddit's rate limit together.
+- By hand on the laptop:
+
+```bash
+python3 cards.py --fetch https://example.org/the-announcement    # saves out/card-src/1.txt
+# write out/cards.json by following prompt/cards.md
+python3 cards.py out/cards.json --check                          # facts, drawing, fit
+python3 cards.py out/cards.json --post --prefix "[TEST]"         # needs AI_TREND_DISCORD_WEBHOOK
+```
+
+- `out/card-src/` holds what the run read. Delete it before starting another story by hand, because the fact check accepts a number found in any file there.
+- `cards invalid: ... not in the source text`: the card states a figure or quote the saved page does not contain. Fix the card, never the check.
+- `cards do not fit`: shorten the named card's text. The limits in `prompt/cards.md` are guides; the browser measurement decides.
+- `fetch failed`: the host is outside the environment's network list (the default list blocks most company blogs; `www.anthropic.com` works) or the page is drawn by scripts. The prompt moves to the next story; a day with no readable source posts a short notice instead of cards. Setting the environment's network access to Full widens which stories can become cards.
+- `no Chrome or Chromium found`: set `CHROME` to the browser binary. The cloud sandbox has `/usr/bin/google-chrome`.
+- Changing the look: add a theme block of CSS variables in `cards/template.html`, name it in `cards/theme.json`, and set `handle` there to print the account name on the last card. The font is Inter (SIL Open Font License, `cards/fonts/`).
+
 ## Troubleshooting
 
 - Every channel fails at once with the same code: YouTube moved or retired the endpoint. `feeds/videos.xml` died this way on 2026-09-19 (404 for every channel, every URL form, from two networks, while channel pages stayed up); the fix was to parse `/videos` and `/shorts`, which use `lockupViewModel` and `shortsLockupViewModel`.
