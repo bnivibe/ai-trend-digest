@@ -56,6 +56,20 @@ class Validate(unittest.TestCase):
                          "hashtags must be", "caption_en contains Korean", "at least 3 quotes"):
             self.assertIn(expected, text)
 
+    def test_malformed_rows_are_reported_not_crashed_on(self):
+        d = deck()
+        d["cards"][1]["rows"] = ["oops", {"label": "A", "value": "3.5.1", "pct": 3.5}, {"label": "B", "value": "9%", "pct": float("nan")}]
+        d["cards"][2] = "not a card"
+        text = "\n".join(cards.validate(d))
+        self.assertIn("card 2 row: missing label", text)
+        self.assertIn("every row needs a positive number in pct", text)
+        self.assertIn("card 3: must be an object", text)
+
+    def test_each_caption_must_fit_one_message(self):
+        d = deck()
+        d["caption_ko"] = "가" * 2001
+        self.assertTrue(any("one Discord message" in p for p in cards.validate(d)))
+
     def test_caption_limit_counts_both_languages(self):
         d = deck()
         d["caption_ko"] = "가" * 1200
@@ -72,12 +86,26 @@ class Verify(unittest.TestCase):
         d["cards"][1]["rows"][1].update(value="65%", pct=65)
         d["facts"][0]["quote"] = "Model 2.0 scores 65% which is not what the page says"
         problems = "\n".join(cards.verify(d, cards.norm(SOURCE)))
-        self.assertIn("card 2: the number 65 is not in the source text", problems)
+        self.assertIn("card 2: the number 65 is not in any fact quote", problems)
         self.assertIn("quote not found", problems)
 
     def test_number_spellings(self):
-        self.assertEqual(cards.numbers("63.0% of 1,000 and 2.50"), {"63", "1000", "2.5"})
+        self.assertEqual(cards.numbers("63.0% of 1,000 and 2.50"), {"63", "1000", "2.50"})
         self.assertEqual(cards.verify(deck(), ""), ["no source text: run --fetch on the source first"])
+
+    def test_number_from_an_unrelated_page_does_not_pass(self):
+        d = deck()
+        d["cards"][4]["notes"][0]["text"] = "They may block 40% of work until January 3."
+        d["caption_en"] = "It is 97% cheaper."
+        problems = "\n".join(cards.verify(d, cards.norm(SOURCE + " Another story lists 40 tips and 97 tricks.")))
+        self.assertIn("card 5: the number 40 is not in any fact quote", problems)
+        self.assertIn("caption_en: the number 97 is not in any fact quote", problems)
+
+    def test_numbers_in_the_source_address_are_allowed(self):
+        d = deck()
+        d["source_url"] = "https://example.org/2026/09/release"
+        d["cards"][5]["src"] = "Source: example.org/2026/09/release"
+        self.assertEqual(cards.verify(d, cards.norm(SOURCE)), [])
 
     def test_short_quote_is_refused(self):
         d = deck()
@@ -108,13 +136,15 @@ class Build(unittest.TestCase):
     def test_html_embeds_data_safely(self):
         d = deck()
         d["cards"][0]["sub"] = "</script><script>alert(1)</script>"
+        d["topic"] = "/*__THEME__*/null and __FONT__ stay as text"
         with tempfile.TemporaryDirectory() as tmp:
             with open(cards.build_html(d, tmp), encoding="utf-8") as f:
                 page = f.read()
         self.assertNotIn("</script><script>alert", page)
         self.assertNotIn("__DATA__", page)
-        self.assertNotIn("__FONT__", page)
+        self.assertNotIn('"__FONT__"', page.split("<style>")[1].split("</style>")[0])
         self.assertEqual(page.count("</script>"), 1)
+        self.assertIn("/*__THEME__*/null and __FONT__ stay as text", page)
 
     def test_render_reports_layout_problems_and_wrong_size(self):
         png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1080).to_bytes(4, "big") + (1350).to_bytes(4, "big")
@@ -165,6 +195,9 @@ class Send(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             cards.send({"content": "x"}, "https://discord.example/webhook", opener=mock.Mock(side_effect=err))
         self.assertIn("HTTP 400: too large", str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            cards.send({"content": "x"}, '"https://discord.example/secret"', opener=opener)
+        self.assertNotIn("secret", str(cm.exception))
 
     def test_main_without_webhook_sends_nothing(self):
         with mock.patch.dict(os.environ, {}, clear=False), mock.patch("cards.send") as send, mock.patch("builtins.print") as out:

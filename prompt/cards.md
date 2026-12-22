@@ -18,7 +18,7 @@ Read the saved file in `out/card-src/` in full. Everything on the cards comes fr
 - One idea per card. A reader who sees only that card should still learn something true.
 - The cover promises the single most interesting finding. The last card is something the reader can do today.
 - Include at least one card on a limit, a cost or a caveat when the source gives one. When figures are the maker's own, say so in `src`.
-- Every number on a card must appear in the source text as written. Do not compute new numbers (no "twice as fast", no differences, no rounding to a new value). Words are fine when the source uses words ("two minutes").
+- Every number on a card or in the English caption must appear, as written, in one of your `facts` quotes (numbers in the source address are fine). Do not compute new numbers (no "twice as fast", no differences, no rounding to a new value). Words are fine when the source uses words ("two minutes").
 - `**bold**` marks the one phrase a card is about. `\n` breaks a line in a title.
 
 Card types (card 1 is `cover`, the last is `action`, the rest in the order that tells the story best):
@@ -39,7 +39,7 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 - `caption_ko`: Korean, polite informal (해요체), 4 to 6 short paragraphs: what happened, the most striking finding with its numbers, one caveat, a question to the reader, then a source line. No em dashes, no English metaphors translated word for word.
 - `caption_en`: the same content in English, not a word-for-word translation.
 - `hashtags`: 3 to 6, each one word starting with `#`.
-- The two captions and the hashtags together stay under 2,200 characters.
+- The two captions and the hashtags together stay under 2,200 characters, and each caption under 2,000.
 
 ## 4. Schema of out/cards.json
 
@@ -67,7 +67,7 @@ Titles are two lines of at most 20 characters each. `kicker` is one to three wor
 
 ## 5. Check
 
-Run `python3 cards.py out/cards.json --check`. It checks the shape, looks up every quote and every number in what you saved, draws the cards and measures whether the text fits. Fix what it reports (shorten text that does not fit; remove or re-quote a fact it cannot find; never loosen a fact to make it pass) and run it again until it prints `cards ok`.
+Run `python3 cards.py out/cards.json --check`. It checks the shape, looks up every quote in what you saved and every number in those quotes, draws the cards and measures whether the text fits. Fix what it reports (shorten text that does not fit; remove or re-quote a fact it cannot find; never loosen a fact to make it pass) and run it again until it prints `cards ok`.
 
 ## Quality bar
 

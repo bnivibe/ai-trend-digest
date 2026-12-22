@@ -5,7 +5,7 @@
 *{box-sizing:border-box;margin:0}
 :root,.t-puzzle{--bg:#E6EBF7;--ink:#13204A;--mute:#53608A;--main:#2B4BF2;--hi:#FFC62E;--rival:#FF6448;--old:#8794BD;--off:#C3CCE6;--box:#fff}
 body{width:1080px;height:1350px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Inter,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
-.c{display:none;position:absolute;inset:0;padding:80px;flex-direction:column;background:var(--bg)}
+.c{display:none;position:absolute;left:0;top:0;width:1080px;height:1350px;padding:80px;flex-direction:column;background:var(--bg)}
 .c.on{display:flex}
 .top{display:flex;justify-content:space-between;align-items:center;height:84px;flex:none;font-size:28px;font-weight:700;letter-spacing:.01em}
 h1{font-size:104px;line-height:1.08;font-weight:900;letter-spacing:-.045em;margin-top:44px}
@@ -75,6 +75,7 @@ function over(s){const out=[];s.classList.add('on');
   if(r.right>1001||r.bottom>1271)out.push(e.tagName.toLowerCase()+' past the edge');
   if(e.classList.contains('mid')&&e.scrollHeight>e.clientHeight+1)out.push('too much text for the card');
   if(e.clientWidth&&e.scrollWidth>e.clientWidth+1)out.push(e.classList.contains('bar')?'bar value too long':e.tagName.toLowerCase()+' has a word too long for its line');
+  if(e.classList.contains('bar')){const g=document.createRange();g.selectNodeContents(e);const b=g.getBoundingClientRect();if(b.left<r.left-1||b.top<r.top-1||b.bottom>r.bottom+1)out.push('bar value too long')}
   if(e.classList.contains('sub')&&r.bottom>600)out.push('cover text runs into the picture')});
  s.classList.remove('on');return [...new Set(out)]}
 // the cards are hidden until measured, so the font has to be asked for by name before measuring

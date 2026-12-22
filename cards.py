@@ -14,6 +14,7 @@ import argparse
 import glob
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ TYPES = ("cover", "bars", "compare", "number", "notes", "action")
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 EM_DASH = "\u2014"
+MESSAGE_LIMIT = 2000   # one Discord message
 CAPTION_LIMIT = 2200   # Instagram's caption limit; the two languages and the tags share it
 MIN_SOURCE_CHARS = 500
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium",
@@ -49,11 +51,10 @@ def norm(text):
 
 
 def numbers(text):
-    """The numbers in a text, written one way: 63.0 and 63 are the same number, 1,000 and 1000 too."""
+    """The numbers in a text, written one way: 63.0 and 63 are the same number, 1,000 and 1000 too (3.10 is not 3.1)."""
     out = set()
     for n in NUMBER.findall(text):
-        n = n.replace(",", "")
-        out.add(n.rstrip("0").rstrip(".") if "." in n else n)
+        out.add(re.sub(r"^(\d+)\.0+$", r"\1", n.replace(",", "")))
     return out
 
 
@@ -92,10 +93,9 @@ def corpus(candidates="out/candidates.json"):
 def card_texts(card):
     """Every string of a card that ends up in the image."""
     out = [card.get(k) for k in ("kicker", "title", "sub", "big", "body", "src", "lead")]
-    for row in card.get("rows") or []:
-        out += [row.get("label"), row.get("value")]
-    for item in card.get("items") or []:
-        out += [item.get("label"), item.get("value")]
+    for row in (card.get("rows") or []) + (card.get("items") or []):
+        if isinstance(row, dict):
+            out += [row.get("label"), row.get("value")]
     for b in (card.get("notes") or []) + [card.get(k) for k in ("left", "right", "note")]:
         if isinstance(b, dict):
             out += [b.get("head"), b.get("text")]
@@ -116,6 +116,9 @@ def validate(data):
     if not 6 <= len(cards) <= 8:
         problems.append("cards must be 6 to 8, got %d" % len(cards))
     for i, c in enumerate(cards, start=1):
+        if not isinstance(c, dict):
+            problems.append("card %d: must be an object" % i)
+            continue
         w, kind = "card %d" % i, c.get("type")
         if kind not in TYPES:
             problems.append("%s: type must be one of %s" % (w, ", ".join(TYPES)))
@@ -133,8 +136,10 @@ def validate(data):
                 problems.append("%s: bars needs 2 to 4 rows" % w)
             for r in rows:
                 _need(problems, w + " row", r, ("label", "value"))
-                pct, shown = r.get("pct"), NUMBER.search(str(r.get("value") or ""))
-                if isinstance(pct, bool) or not isinstance(pct, (int, float)) or pct <= 0:
+                if not isinstance(r, dict):
+                    continue
+                pct, shown = r.get("pct"), re.search(r"\d+(?:,\d{3})*(?:\.\d+)?", str(r.get("value") or ""))
+                if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not math.isfinite(pct) or pct <= 0:
                     problems.append("%s: every row needs a positive number in pct" % w)
                 elif not shown or abs(float(shown.group().replace(",", "")) - pct) > 1e-9:
                     problems.append("%s: pct %s is not the number shown in value %r" % (w, pct, r.get("value")))
@@ -179,6 +184,8 @@ def validate(data):
         problems.append("hashtags must be 3 to 6 words that each start with #")
     elif len(caption(data)) > CAPTION_LIMIT:
         problems.append("captions and hashtags together are %d characters, the limit is %d" % (len(caption(data)), CAPTION_LIMIT))
+    elif max(len(ko.strip()), len(en.strip()) + 2 + len(" ".join(tags))) > MESSAGE_LIMIT:
+        problems.append("each caption must fit one Discord message: at most %d characters (the English one counts its hashtags)" % MESSAGE_LIMIT)
     if not str(data.get("source_url") or "").startswith("http"):
         problems.append("source_url must be a link")
     facts = data.get("facts") or []
@@ -190,21 +197,26 @@ def validate(data):
 
 
 def verify(data, text):
-    """Fact problems: a quote that is not in what the run read, or a number on a card that is not."""
+    """Fact problems: a quote that is not in what the run read, or a number that no such quote states.
+
+    Numbers on the cards and in the English caption must appear in a quote that was found (or in the
+    source address), so a figure cannot pass because some unrelated page happened to contain it."""
     problems = []
     if not text:
         return ["no source text: run --fetch on the source first"]
+    known = numbers(norm(str(data.get("source_url") or "")))
     for f in data.get("facts") or []:
         quote = norm(str(f.get("quote") or ""))
         if len(quote) < 20:
             problems.append("fact %r: the quote must be at least 20 characters, copied from the source" % f.get("claim"))
         elif quote not in text:
             problems.append("fact %r: quote not found in the source text" % f.get("claim"))
-    known = numbers(text)
-    for i, c in enumerate(data.get("cards") or [], start=1):
-        for n in sorted(numbers(norm(" ".join(card_texts(c))))):
-            if n not in known:
-                problems.append("card %d: the number %s is not in the source text" % (i, n))
+        else:
+            known |= numbers(quote)
+    places = [("card %d" % i, " ".join(card_texts(c))) for i, c in enumerate(data.get("cards") or [], start=1)]
+    for where, shown in places + [("caption_en", str(data.get("caption_en") or ""))]:
+        for n in sorted(numbers(norm(shown)) - known):
+            problems.append("%s: the number %s is not in any fact quote (quote the source sentence that states it, or remove it)" % (where, n))
     return problems
 
 
@@ -228,7 +240,9 @@ def build_html(data, out_dir):
         theme = json.load(f)
     embed = lambda o: json.dumps(o, ensure_ascii=False).replace("<", "\\u003c")
     font = "file://" + os.path.join(HERE, "cards", "fonts", "inter-latin-wght-normal.woff2")
-    page = page.replace("/*__DATA__*/null", embed(data)).replace("/*__THEME__*/null", embed(theme)).replace("__FONT__", font)
+    marks = {"/*__DATA__*/null": embed(data), "/*__THEME__*/null": embed(theme), "__FONT__": font}
+    # one pass, so a marker that appears inside card text is left alone
+    page = re.sub("|".join(re.escape(m) for m in marks), lambda m: marks[m.group()], page)
     path = os.path.join(out_dir, "cards.html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(page)
@@ -291,6 +305,8 @@ def messages(data, prefix=""):
 
 def send(payload, webhook, files=(), opener=None):
     import urllib.request
+    if not webhook.startswith("https://"):   # never echo the value: it is a secret
+        raise SystemExit("send failed: the webhook value is not an https address (check %s)" % post_discord.ENV)
     payload = dict(payload, username="AI Cards", allowed_mentions={"parse": []})
     if files:
         body, ctype = multipart(payload, files)
