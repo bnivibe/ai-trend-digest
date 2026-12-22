@@ -2,15 +2,18 @@
 """Turn out/cards.json into Instagram-size card images and post them to Discord for review.
 
   python3 cards.py --fetch URL                 # save a source page as text under out/card-src/
+  python3 cards.py --fetch URL --lead          # save a lead (a video page or an article about someone else's work)
   python3 cards.py out/cards.json --check      # validate, check facts, render, check layout
   python3 cards.py out/cards.json --review     # ask a second reader (Gemini) to edit the copy
+  python3 cards.py out/cards.json --coldread   # ask a reader who sees only the card text what they understood
+  python3 cards.py out/cards.json --coldread --dry-run   # print what that reader is sent (--review too)
   python3 cards.py out/cards.json --post       # --check, then post images and captions
   python3 cards.py out/cards.json --post --dry-run   # everything except the send
   python3 cards.py --failure "reason"          # post a short notice instead of cards
 
 Nothing here publishes to Instagram: the owner picks what to post from the Discord channel.
 Env: AI_TREND_DISCORD_WEBHOOK (the digest's channel) and optionally CHROME (browser binary) and
-GEMINI_API_KEY (the second reader; without it --review only says it was skipped).
+GEMINI_API_KEY (the second reader; without it --review and --coldread only say they were skipped).
 """
 import argparse
 import glob
@@ -55,6 +58,16 @@ Review it for exactly three things:
 3. Anything odd, unnatural or wrong in English or in Korean, places where the two captions say different things, and time words in a caption that go stale (a card may say "Try today").
 
 List each finding as: location (card number and field, or caption EN/KO), the exact quoted text, what is wrong in one sentence, and a concrete replacement of similar length. Most severe first, at most 12. Do not praise. Never invent a fact or a number that is not in the text; if a fix needs a fact you do not have, say so. If nothing is wrong, answer exactly: no findings."""
+COLD_BRIEF = """You are scrolling Instagram and stop at this carousel post. You know nothing about the story and have not seen its source. Below is only the text printed on each card image, in order. Use nothing you know from elsewhere.
+
+Answer in this order, briefly:
+1. Cover only: in one sentence, what do you expect the post to tell you? Would you swipe to the next card, and why or why not?
+2. For each card after the cover: one sentence on what you learned from it, then every point where you got stuck: a term or a name nobody explained, a number whose meaning or unit is unclear, a "he", "it" or "they" you cannot place, a step of the story that seems to be missing. If the card was fully clear, say "clear".
+3. In two sentences, what is the story these cards tell?
+4. Up to three questions the cards raised and never answered.
+
+Do not rewrite the text and do not guess at facts."""
+LEAD = "lead-"   # a saved file with this name prefix is a lead: what pointed to the story, not who made the thing
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium",
            "chromium-browser", "/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")
 
@@ -82,22 +95,30 @@ def page_text(markup):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", markup))).strip()
 
 
-def save_source(url, fetcher=fetch):
+def save_source(url, fetcher=fetch, lead=False):
     os.makedirs(SRC_DIR, exist_ok=True)
     text = page_text(fetcher(url, retries=1))
     if len(text) < MIN_SOURCE_CHARS:
         raise FetchError("only %d characters of text: a blocked, empty or script-only page" % len(text))
     n = len(glob.glob(os.path.join(SRC_DIR, "*.txt"))) + 1
-    path = os.path.join(SRC_DIR, "%d.txt" % n)
+    path = os.path.join(SRC_DIR, "%s%d.txt" % (LEAD if lead else "", n))
     with open(path, "w", encoding="utf-8") as f:
         f.write(url + "\n" + text)
     return path, len(text)
 
 
-def corpus(candidates="out/candidates.json"):
-    """Everything this run really read: saved source pages plus the collector's titles and snippets."""
+def lead_files():
+    return sorted(glob.glob(os.path.join(SRC_DIR, LEAD + "*.txt")))
+
+
+def corpus(candidates="out/candidates.json", leads=True):
+    """Everything this run really read: saved source pages plus the collector's titles and snippets.
+
+    leads=False leaves out the saved leads, which gives the text of the primary sources alone."""
     parts = []
     for path in sorted(glob.glob(os.path.join(SRC_DIR, "*.txt"))):
+        if not leads and os.path.basename(path).startswith(LEAD):
+            continue
         with open(path, encoding="utf-8") as f:
             parts.append(f.read())
     if os.path.exists(candidates):
@@ -241,6 +262,23 @@ def verify(data, text):
     return problems
 
 
+def unchecked(data, primary):
+    """Numbers shown to readers that rest on a lead alone, sorted.
+
+    A number is checked when a fact quote that states it is found in a primary source, or when the
+    fact is marked first_hand: the lead is itself the first-hand source of it (its own date, its
+    author's own test or opinion)."""
+    known = numbers(norm(str(data.get("source_url") or "")))
+    for f in data.get("facts") or []:
+        quote = norm(str(f.get("quote") or ""))
+        if len(quote) >= 20 and (f.get("first_hand") is True or quote in primary):
+            known |= numbers(quote)
+    shown = set()
+    for text in [" ".join(card_texts(c)) for c in data.get("cards") or []] + [str(data.get("caption_en") or "")]:
+        shown |= numbers(norm(text))
+    return sorted(shown - known)
+
+
 def caption(data):
     """The Instagram caption as it is pasted: English, then Korean, then the hashtags."""
     return "%s\n\n%s\n\n%s" % (data["caption_en"].strip(), data["caption_ko"].strip(), " ".join(data["hashtags"]))
@@ -253,14 +291,31 @@ def review_prompt(data):
     return "\n".join(lines)
 
 
+def reader_text(data):
+    """Only what a reader of the images sees: the text printed on each card, without field names or bold marks."""
+    out = []
+    for i, c in enumerate(data.get("cards") or [], start=1):
+        out += ["--- card %d ---" % i] + [t.replace("**", "") for t in card_texts(c)]
+    return "\n".join(out)
+
+
+def cold_prompt(data):
+    return "%s\n\n%s" % (COLD_BRIEF, reader_text(data))
+
+
 def review(data, key, opener=None):
-    """Ask the second reader. Returns its findings as text; raises ReviewError when it cannot be reached.
+    """Ask the second reader to edit the copy. Returns its findings as text."""
+    return ask(review_prompt(data), key, opener)
+
+
+def ask(prompt, key, opener=None):
+    """Send one prompt to the second reader. Returns the answer; raises ReviewError when it cannot be reached.
 
     The key travels in a header only and is never part of a message."""
     import http.client
     import urllib.error
     import urllib.request
-    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": review_prompt(data)}]}]}).encode("utf-8")
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}]}).encode("utf-8")
     req = urllib.request.Request(REVIEW_URL % REVIEW_MODEL, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": UA})
     req.add_unredirected_header("x-goog-api-key", key)   # never forwarded to another host
@@ -353,10 +408,14 @@ def multipart(payload, files):
     return b"".join(chunks), "multipart/form-data; boundary=" + boundary
 
 
-def messages(data, prefix=""):
-    """The Discord messages: the images with a header, then each caption ready to copy."""
+def messages(data, prefix="", loose=()):
+    """The Discord messages: the images with a header, then each caption ready to copy.
+
+    loose: numbers no primary source confirmed, named in the header so the owner sees them before posting."""
     head = "%s\U0001F9E9 AI 카드 · %s · %s\n원문: <%s>\n올릴지는 직접 정하세요. 아래 두 메시지를 차례로 붙이면 본문이에요 (영어, 한글, 해시태그)." % (
         prefix + " " if prefix else "", data["date_local"], data["topic"], data["source_url"])
+    if loose:
+        head += "\n\u26a0\ufe0f 1차 자료와 대조하지 못한 숫자: %s (영상이나 기사에 나온 값 그대로예요)" % ", ".join(loose)
     tags = " ".join(data["hashtags"])
     return [head[:2000], data["caption_en"].strip()[:2000], ("%s\n\n%s" % (data["caption_ko"].strip(), tags))[:2000]]
 
@@ -379,8 +438,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cards", nargs="?")
     p.add_argument("--fetch", metavar="URL")
+    p.add_argument("--lead", action="store_true")
     p.add_argument("--check", action="store_true")
     p.add_argument("--review", action="store_true")
+    p.add_argument("--coldread", action="store_true")
     p.add_argument("--post", action="store_true")
     p.add_argument("--failure")
     p.add_argument("--prefix", default="")
@@ -389,7 +450,7 @@ def main(argv=None):
     webhook = os.environ.get(post_discord.ENV, "").strip()
     if a.fetch:
         try:
-            path, n = save_source(a.fetch)
+            path, n = save_source(a.fetch, lead=a.lead)
         except FetchError as e:
             print("fetch failed: %s" % e)
             return 1
@@ -403,19 +464,23 @@ def main(argv=None):
             return 0
         print("posted: HTTP %s" % send({"content": text[:2000]}, webhook))
         return 0
-    if not a.cards or not (a.check or a.post or a.review):
-        p.error("give cards.json with --check, --review or --post, or use --fetch or --failure")
+    if not a.cards or not (a.check or a.post or a.review or a.coldread):
+        p.error("give cards.json with --check, --review, --coldread or --post, or use --fetch or --failure")
     with open(a.cards, encoding="utf-8") as f:
         data = json.load(f)
-    if a.review:
+    if a.review or a.coldread:
+        step = "review" if a.review else "cold read"
+        if a.dry_run:   # what the reader is sent, for a reader reached some other way
+            print(review_prompt(data) if a.review else cold_prompt(data))
+            return 0
         key = os.environ.get(REVIEW_ENV, "").strip()
         if not key:
-            print("review skipped: no second reader (%s unset)" % REVIEW_ENV)
+            print("%s skipped: no second reader (%s unset)" % (step, REVIEW_ENV))
             return 0
         try:
-            print("second reader:\n%s" % review(data, key))
+            print("%s:\n%s" % ("second reader" if a.review else "cold reader", review(data, key) if a.review else ask(cold_prompt(data), key)))
         except ReviewError as e:
-            print("review skipped: the second reader did not answer (%s)" % e)
+            print("%s skipped: the second reader did not answer (%s)" % (step, e))
         return 0
     problems = validate(data)
     if not problems:
@@ -428,9 +493,12 @@ def main(argv=None):
         print("cards do not fit:\n  " + "\n  ".join(layout))
         return 1
     print("cards ok: %d images in %s" % (len(paths), IMG_DIR))
+    loose = unchecked(data, corpus(leads=False)) if lead_files() else []
+    if loose:
+        print("not checked against a primary source: %s" % ", ".join(loose))
     if not a.post:
         return 0
-    texts = messages(data, a.prefix)
+    texts = messages(data, a.prefix, loose)
     if a.dry_run:
         print("\n---\n".join(texts))
         return 0
