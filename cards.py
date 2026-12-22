@@ -3,12 +3,14 @@
 
   python3 cards.py --fetch URL                 # save a source page as text under out/card-src/
   python3 cards.py out/cards.json --check      # validate, check facts, render, check layout
+  python3 cards.py out/cards.json --review     # ask a second reader (Gemini) to edit the copy
   python3 cards.py out/cards.json --post       # --check, then post images and captions
   python3 cards.py out/cards.json --post --dry-run   # everything except the send
   python3 cards.py --failure "reason"          # post a short notice instead of cards
 
 Nothing here publishes to Instagram: the owner picks what to post from the Discord channel.
-Env: AI_TREND_DISCORD_WEBHOOK (the digest's channel) and optionally CHROME (browser binary).
+Env: AI_TREND_DISCORD_WEBHOOK (the digest's channel) and optionally CHROME (browser binary) and
+GEMINI_API_KEY (the second reader; without it --review prints the checklist and says it was skipped).
 """
 import argparse
 import glob
@@ -38,6 +40,19 @@ EM_DASH = "\u2014"
 MESSAGE_LIMIT = 2000   # one Discord message
 CAPTION_LIMIT = 2200   # Instagram's caption limit; the two languages and the tags share it
 MIN_SOURCE_CHARS = 500
+# Words that are wrong the day after the post goes up. Captions only: a card may say "Try today".
+STALE = re.compile(r"\b(?:yesterday|tomorrow|today|tonight|this (?:morning|week))\b|어제|오늘|내일|그저께|이번 주", re.I)
+REVIEW_ENV = "GEMINI_API_KEY"
+REVIEW_MODEL = "gemini-3.8-flash"
+REVIEW_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+REVIEW_BRIEF = """You are a strict copy editor for an Instagram news account. Below is one carousel post: the text of each card image (English only) and a caption in English and Korean. Readers are developers and general tech readers who have not seen the source.
+
+Review it for exactly three things:
+1. Text that sounds machine-written: stock phrases, slogan-like fragments, forced contrasts, empty transitions, questions that only fish for comments.
+2. Anything vague or ambiguous: a reader who has not seen the source could not tell what is meant, or a term is used without explanation.
+3. Anything odd, unnatural or wrong in English or in Korean, places where the two captions say different things, and time words that go stale.
+
+List each finding as: location (card number and field, or caption EN/KO), the exact quoted text, what is wrong in one sentence, and a concrete replacement of similar length. Most severe first, at most 12. Do not praise. Never invent a fact or a number that is not in the text; if a fix needs a fact you do not have, say so. If nothing is wrong, answer exactly: no findings."""
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium",
            "chromium-browser", "/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")
 
@@ -180,12 +195,16 @@ def validate(data):
         problems.append("caption_en contains Korean")
     if EM_DASH in ko + en:
         problems.append("caption: em dash")
+    for name, text in (("caption_ko", ko), ("caption_en", en)):
+        m = STALE.search(text)
+        if m:
+            problems.append("%s: %r goes stale after a day, give the date instead" % (name, m.group(0)))
     if not (isinstance(tags, list) and 3 <= len(tags) <= 6 and all(re.fullmatch(r"#\w+", str(t)) for t in tags)):
         problems.append("hashtags must be 3 to 6 words that each start with #")
     elif len(caption(data)) > CAPTION_LIMIT:
         problems.append("captions and hashtags together are %d characters, the limit is %d" % (len(caption(data)), CAPTION_LIMIT))
-    elif max(len(ko.strip()), len(en.strip()) + 2 + len(" ".join(tags))) > MESSAGE_LIMIT:
-        problems.append("each caption must fit one Discord message: at most %d characters (the English one counts its hashtags)" % MESSAGE_LIMIT)
+    elif max(len(en.strip()), len(ko.strip()) + 2 + len(" ".join(tags))) > MESSAGE_LIMIT:
+        problems.append("each caption must fit one Discord message: at most %d characters (the Korean one counts its hashtags)" % MESSAGE_LIMIT)
     if not str(data.get("source_url") or "").startswith("http"):
         problems.append("source_url must be a link")
     facts = data.get("facts") or []
@@ -221,7 +240,38 @@ def verify(data, text):
 
 
 def caption(data):
-    return "%s\n\n%s\n\n%s" % (data["caption_ko"].strip(), data["caption_en"].strip(), " ".join(data["hashtags"]))
+    """The Instagram caption as it is pasted: English, then Korean, then the hashtags."""
+    return "%s\n\n%s\n\n%s" % (data["caption_en"].strip(), data["caption_ko"].strip(), " ".join(data["hashtags"]))
+
+
+def review_prompt(data):
+    lines = [REVIEW_BRIEF, "", "=== CARDS (one per line; \\n is a line break, ** marks bold) ==="]
+    lines += ["card %d %s" % (i, json.dumps(c, ensure_ascii=False)) for i, c in enumerate(data.get("cards") or [], start=1)]
+    lines += ["", "=== CAPTION EN ===", str(data.get("caption_en") or ""), "", "=== CAPTION KO ===", str(data.get("caption_ko") or "")]
+    return "\n".join(lines)
+
+
+def review(data, key, opener=None):
+    """Ask the second reader. Returns its findings as text; raises ReviewError when it cannot be reached.
+
+    The key travels in a header only and is never part of a message."""
+    import urllib.error
+    import urllib.request
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": review_prompt(data)}]}]}).encode("utf-8")
+    req = urllib.request.Request(REVIEW_URL % REVIEW_MODEL, data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key, "User-Agent": UA})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=120) as resp:
+            answer = json.loads(resp.read().decode("utf-8"))
+        return "".join(part.get("text", "") for part in answer["candidates"][0]["content"]["parts"]).strip()
+    except urllib.error.HTTPError as e:
+        raise ReviewError("HTTP %s" % e.code)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        raise ReviewError(type(e).__name__)
+
+
+class ReviewError(Exception):
+    pass
 
 
 def find_chrome():
@@ -297,10 +347,10 @@ def multipart(payload, files):
 
 def messages(data, prefix=""):
     """The Discord messages: the images with a header, then each caption ready to copy."""
-    head = "%s\U0001F9E9 AI 카드 · %s · %s\n원문: <%s>\n올릴지는 직접 정하세요. 아래 두 메시지가 한글과 영어 본문이에요." % (
+    head = "%s\U0001F9E9 AI 카드 · %s · %s\n원문: <%s>\n올릴지는 직접 정하세요. 아래 두 메시지를 차례로 붙이면 본문이에요 (영어, 한글, 해시태그)." % (
         prefix + " " if prefix else "", data["date_local"], data["topic"], data["source_url"])
     tags = " ".join(data["hashtags"])
-    return [head[:2000], data["caption_ko"].strip()[:2000], ("%s\n\n%s" % (data["caption_en"].strip(), tags))[:2000]]
+    return [head[:2000], data["caption_en"].strip()[:2000], ("%s\n\n%s" % (data["caption_ko"].strip(), tags))[:2000]]
 
 
 def send(payload, webhook, files=(), opener=None):
@@ -322,6 +372,7 @@ def main(argv=None):
     p.add_argument("cards", nargs="?")
     p.add_argument("--fetch", metavar="URL")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--review", action="store_true")
     p.add_argument("--post", action="store_true")
     p.add_argument("--failure")
     p.add_argument("--prefix", default="")
@@ -344,10 +395,20 @@ def main(argv=None):
             return 0
         print("posted: HTTP %s" % send({"content": text[:2000]}, webhook))
         return 0
-    if not a.cards or not (a.check or a.post):
-        p.error("give cards.json with --check or --post, or use --fetch or --failure")
+    if not a.cards or not (a.check or a.post or a.review):
+        p.error("give cards.json with --check, --review or --post, or use --fetch or --failure")
     with open(a.cards, encoding="utf-8") as f:
         data = json.load(f)
+    if a.review:
+        key = os.environ.get(REVIEW_ENV, "").strip()
+        if not key:
+            print("review skipped: no second reader (%s unset)" % REVIEW_ENV)
+            return 0
+        try:
+            print("second reader:\n%s" % review(data, key))
+        except ReviewError as e:
+            print("review skipped: the second reader did not answer (%s)" % e)
+        return 0
     problems = validate(data)
     if not problems:
         problems = verify(data, corpus())
