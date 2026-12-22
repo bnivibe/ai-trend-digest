@@ -1,0 +1,83 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>cards</title><style>
+/* Card template. cards.py replaces the three markers in the script below and the font URL.
+   A theme is a block of CSS variables: add one under "themes" and name it in cards/theme.json. */
+@font-face{font-family:Inter;src:url("__FONT__") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+:root,.t-puzzle{--bg:#E6EBF7;--ink:#13204A;--mute:#53608A;--main:#2B4BF2;--hi:#FFC62E;--rival:#FF6448;--old:#8794BD;--off:#C3CCE6;--box:#fff}
+body{width:1080px;height:1350px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Inter,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.c{display:none;position:absolute;inset:0;padding:80px;flex-direction:column;background:var(--bg)}
+.c.on{display:flex}
+.top{display:flex;justify-content:space-between;align-items:center;height:84px;flex:none;font-size:28px;font-weight:700;letter-spacing:.01em}
+h1{font-size:104px;line-height:1.08;font-weight:900;letter-spacing:-.045em;margin-top:44px}
+h2{font-size:76px;line-height:1.12;font-weight:900;letter-spacing:-.04em;margin-top:52px;flex:none}
+p{font-size:39px;line-height:1.42;font-weight:500;letter-spacing:-.015em}
+.sub{margin-top:26px;font-size:42px}
+.mid{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:40px}
+.src{font-size:25px;color:var(--mute);font-weight:500;line-height:1.4;flex:none}
+b{font-weight:800}
+.row{display:grid;grid-template-columns:var(--lab,230px) 1fr;align-items:center;gap:24px}
+.lab{font-size:36px;font-weight:800;line-height:1.15}.o{color:var(--mute)}
+.bar{height:112px;min-width:190px;border-radius:14px;display:flex;align-items:center;justify-content:flex-end;padding-right:26px;font-size:58px;font-weight:900;color:#fff;letter-spacing:-.03em}
+.bar.main{background:var(--main)}.bar.rival{background:var(--rival)}.bar.old{background:var(--old)}
+.cols{display:grid;gap:28px}
+.big{font-size:150px;font-weight:900;letter-spacing:-.05em;line-height:1}
+.cols.n3 .big{font-size:104px}
+.box{background:var(--box);border-radius:28px;padding:42px;color:var(--ink)}
+.box.hi{background:var(--hi)}
+.box h3{font-size:42px;font-weight:900;letter-spacing:-.03em;margin-bottom:12px;line-height:1.15}
+.box p{font-size:35px}
+.c.blue{background:var(--main);color:#fff}.c.blue .src,.c.blue .o{color:#CBD4FF}
+.c.yellow{background:var(--hi)}.c.yellow .src{color:#5A4300}
+#hero{position:absolute;left:0;bottom:0}
+</style><body>
+<script>
+const D=/*__DATA__*/null, T=/*__THEME__*/null;
+const q=new URLSearchParams(location.search), N=D.cards.length;
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+// jigsaw edge: 0 straight, +1 tab, -1 blank
+function edge(x,y,dx,dy,s,L){const nx=dy,ny=-dx,P=(a,b)=>`${x+dx*a*L+nx*b*L*s} ${y+dy*a*L+ny*b*L*s}`;
+ if(!s)return `L${x+dx*L} ${y+dy*L}`;
+ return `L${P(.38,0)} C${P(.46,.03)} ${P(.40,.09)} ${P(.37,.13)} C${P(.31,.25)} ${P(.69,.25)} ${P(.63,.13)} C${P(.60,.09)} ${P(.54,.03)} ${P(.62,0)} L${P(1,0)}`}
+const sg=(a,b)=>((a*7+b*5+a*b)%2?1:-1);
+function piece(c,r,C,R,L){const x=c*L,y=r*L;
+ const t=r?-sg(c,r+20):0,b=r<R-1?sg(c,r+21):0,l=c?-sg(c+40,r):0,ri=c<C-1?sg(c+41,r):0;
+ return `M${x} ${y}`+edge(x,y,1,0,t,L)+edge(x+L,y,0,1,ri,L)+edge(x+L,y+L,-1,0,b,L)+edge(x,y+L,0,-1,l,L)+'Z'}
+function progress(i,tone){const filled=Math.round(i/(N-1)*8),dark=tone=='blue';let g='';
+ for(let k=0;k<8;k++)g+=`<path d="${piece(k%4,k>>2,4,2,40)}" fill="${k<filled?(dark?'#FFC62E':'#2B4BF2'):(dark?'#4F69F7':'#C3CCE6')}" stroke="${dark?'#2B4BF2':tone=='yellow'?'#FFC62E':'#E6EBF7'}" stroke-width="2.5"/>`;
+ return `<svg width="164" height="84" viewBox="-2 -2 164 84">${g}</svg>`}
+function hero(big){const L=200,C=5,R=4,skip=[3,0];let d='',g='';
+ const art=`<rect x="-60" y="-60" width="1200" height="1000" fill="#2B4BF2"/><circle cx="860" cy="130" r="210" fill="#FFC62E"/><path d="M-60 560 Q250 400 520 540 T1140 470 V900 H-60Z" fill="#FF6448"/><text x="500" y="560" text-anchor="middle" font-family="Inter,Helvetica Neue,Arial" font-weight="800" font-size="${big.length>3?400:520}" letter-spacing="-26" fill="#fff">${esc(big)}</text>`;
+ for(let r=0;r<R;r++)for(let c=0;c<C;c++){const p=piece(c,r,C,R,L),id=`p${c}${r}`;d+=`<clipPath id="${id}"><path d="${p}"/></clipPath>`;
+  if(c==skip[0]&&r==skip[1]){g+=`<path d="${p}" fill="#C3CCE6"/>`;continue}
+  g+=`<g clip-path="url(#${id})">${art}</g><path d="${p}" fill="none" stroke="#13204A" stroke-opacity=".38" stroke-width="2.5"/>`}
+ const lp=piece(skip[0],skip[1],C,R,L);
+ g+=`<g transform="translate(118 -92) rotate(14 700 100)"><path d="${lp}" fill="#13204A" opacity=".22" transform="translate(10 18)"/><g clip-path="url(#p${skip[0]}${skip[1]})">${art}</g><path d="${lp}" fill="none" stroke="#13204A" stroke-opacity=".38" stroke-width="2.5"/></g>`;
+ return `<svg id="hero" width="1080" height="800" viewBox="0 0 1080 800"><defs>${d}</defs><g transform="translate(40 150)">${g}</g></svg>`}
+const box=(b,hi)=>`<div class="box${hi?' hi':''}"><h3>${fmt(b.head)}</h3><p>${fmt(b.text)}</p></div>`;
+const body=c=>c.body?`<p>${fmt(c.body)}</p>`:'';
+const B={
+ cover:c=>`<div class="top"><span>${esc(T.series)}</span><span>${esc(D.date_local.replace(/-/g,'.'))}</span></div><h1>${fmt(c.title)}</h1><p class="sub">${fmt(c.sub)}</p>${hero(c.big)}`,
+ bars:c=>{const max=Math.max(...c.rows.map(r=>r.pct)),wide=c.rows.some(r=>r.label.length>10);
+  return `<div class="mid" style="gap:30px;--lab:${wide?310:230}px">`+c.rows.map(r=>`<div class="row"><div class="lab${r.tone=='old'?' o':''}">${esc(r.label)}</div><div class="bar ${r.tone||'main'}" style="width:${(r.pct/max*100).toFixed(1)}%">${esc(r.value)}</div></div>`).join('')+body(c)+'</div>'},
+ compare:c=>`<div class="mid"><div class="cols" style="grid-template-columns:1fr 1fr">${box(c.left)}${box(c.right,1)}</div>${body(c)}</div>`,
+ number:c=>`<div class="mid"><div class="cols n${c.items.length}" style="grid-template-columns:repeat(${c.items.length},1fr)">`+c.items.map(i=>`<div><p class="o">${esc(i.label)}</p><div class="big">${esc(i.value)}</div></div>`).join('')+`</div>${body(c)}</div>`,
+ notes:c=>`<div class="mid" style="gap:28px">${c.notes.map(n=>box(n)).join('')}</div>`,
+ action:c=>`<div class="mid">${c.lead?`<p style="font-size:42px">${fmt(c.lead)}</p>`:''}${c.note?box(c.note):''}</div>`};
+const TONE={number:'blue',action:'yellow'};
+document.body.className='t-'+T.theme;
+D.cards.forEach((c,i)=>{const tone=c.tone||TONE[c.type]||'',s=document.createElement('section');s.className='c '+tone;
+ s.innerHTML=c.type=='cover'?B.cover(c):`<div class="top"><span>${esc(c.kicker)}</span>${progress(i,tone)}</div><h2>${fmt(c.title)}</h2>${B[c.type](c)}<div class="src">${fmt(c.src||'')}${i==N-1&&T.handle?'<br>'+esc(T.handle):''}</div>`;
+ document.body.appendChild(s)});
+const S=[...document.querySelectorAll('.c')];
+function over(s){const out=[];s.classList.add('on');
+ s.querySelectorAll('*').forEach(e=>{if(e.closest('svg'))return;const r=e.getBoundingClientRect();
+  if(r.right>1001||r.bottom>1271)out.push(e.tagName.toLowerCase()+' past the edge');
+  if(e.classList.contains('mid')&&e.scrollHeight>e.clientHeight+1)out.push('too much text for the card');
+  if(e.clientWidth&&e.scrollWidth>e.clientWidth+1)out.push(e.classList.contains('bar')?'bar value too long':e.tagName.toLowerCase()+' has a word too long for its line');
+  if(e.classList.contains('sub')&&r.bottom>600)out.push('cover text runs into the picture')});
+ s.classList.remove('on');return [...new Set(out)]}
+// the cards are hidden until measured, so the font has to be asked for by name before measuring
+if(q.get('check'))Promise.all([500,700,800,900].map(w=>document.fonts.load(w+' 40px Inter'))).then(()=>{document.title='CHECK'+JSON.stringify(S.map(over))+'DONE'});
+else S[(+q.get('n')||1)-1].classList.add('on');
+</script></body></html>
