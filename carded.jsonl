@@ -5,3 +5,4 @@
 {"date": "2026-12-23", "source_url": "https://claude.com/changelog/claude-opus-5-6-data-retention", "topic": "Claude Opus 5.6 and data retention"}
 {"date": "2026-12-25", "source_url": "https://raw.githubusercontent.com/ombrine/ombrine/main/README.md", "topic": "Ombrine, a web browser written from scratch in Go"}
 {"date": "2026-12-26", "source_url": "https://claude.com/changelog/projects-can-message-each-other", "topic": "Claude Projects can now message each other"}
+{"date": "2026-12-28", "source_url": "https://github.com/anomalyco/blood", "topic": "Blood, a programming language for AI coding agents"}
